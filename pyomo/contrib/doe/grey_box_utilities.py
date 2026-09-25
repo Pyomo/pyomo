@@ -128,6 +128,11 @@ class FIMExternalGreyBox(
         )
         self._n_inputs = len(self._input_values)
 
+        # The solver updates this value before requesting the Hessian of the
+        # Lagrangian.  A unit default preserves the unweighted output Hessian
+        # for direct users of the external model.
+        self._output_con_mult_values = np.ones(self.n_outputs(), dtype=np.float64)
+
     def _get_FIM(self):
         # Grabs the current FIM subject
         # to the input values.
@@ -375,11 +380,11 @@ class FIMExternalGreyBox(
         )
 
     def set_output_constraint_multipliers(self, output_con_multiplier_values):
-        # TODO: Do any objectives require constraints?
-        # Assert length matches
-        self._output_con_mult_values = np.asarray(
+        output_con_multiplier_values = np.asarray(
             output_con_multiplier_values, dtype=np.float64
         )
+        assert self.n_outputs() == len(output_con_multiplier_values)
+        self._output_con_mult_values = output_con_multiplier_values
 
     def evaluate_hessian_equality_constraints(self):
         # Returns coo_matrix of the correct shape
@@ -844,8 +849,11 @@ class FIMExternalGreyBox(
         else:
             ObjectiveLib(self.objective_option)
 
-        # Returns coo_matrix of the correct shape
-        hes = np.asarray(hess_vals)
-        return scipy.sparse.coo_matrix(
-            (hes, (hess_rows, hess_cols)), shape=(self._n_inputs, self._n_inputs)
+        # The ExternalGreyBoxModel contract requires the Hessian of the
+        # output constraint contribution to the Lagrangian, not the raw
+        # Hessian of the output itself.
+        output_hessian = scipy.sparse.coo_matrix(
+            (np.asarray(hess_vals), (hess_rows, hess_cols)),
+            shape=(self._n_inputs, self._n_inputs),
         )
+        return self._output_con_mult_values[0] * output_hessian
