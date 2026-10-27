@@ -2478,6 +2478,78 @@ class TestCountTotalExperiments(unittest.TestCase):
             parmest._count_total_experiments(exp_list)
 
 
+class HeterogeneousOutputExperiment(Experiment):
+    # Measures either y[t] = theta * t or z[t] = 2 * theta * t, so experiments
+    # can differ in the output measured and in the number of data points
+    def __init__(self, output, data):
+        self.output = output
+        self.data = dict(data)
+        self.model = None
+
+    def create_model(self):
+        m = pyo.ConcreteModel()
+
+        m.T = pyo.Set(initialize=sorted(self.data), ordered=True)
+        m.theta = pyo.Var(initialize=1.0, bounds=(-10.0, 10.0))
+        m.y = pyo.Var(m.T, initialize=0.0)
+        slope = 1.0 if self.output == "y" else 2.0
+
+        @m.Constraint(m.T)
+        def y_link(m, t):
+            return m.y[t] == slope * m.theta * t
+
+        self.model = m
+
+    def label_model(self):
+        m = self.model
+
+        m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+        m.experiment_outputs.update((m.y[t], v) for t, v in self.data.items())
+
+        m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+        m.unknown_parameters.update([(m.theta, pyo.ComponentUID(m.theta))])
+
+        m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+        m.measurement_error.update((m.y[t], None) for t in self.data)
+
+    def get_labeled_model(self):
+        self.create_model()
+        self.label_model()
+        return self.model
+
+
+@unittest.skipIf(
+    not parmest.parmest_available,
+    "Cannot test parmest: required dependencies are missing",
+)
+@unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
+class TestHeterogeneousExperiments(unittest.TestCase):
+    def test_different_outputs_and_data_points_across_experiments(self):
+        # Experiment 0 measures y at 3 times; experiment 1 measures z at 2
+        # times. The model is linear in theta, so theta and its covariance
+        # equal the exact linear-regression results over the 5 residuals.
+        data_y = {1.0: 1.1, 2.0: 1.9, 3.0: 3.2}
+        data_z = {1.0: 2.1, 2.0: 3.8}
+        exp_list = [
+            HeterogeneousOutputExperiment("y", data_y),
+            HeterogeneousOutputExperiment("z", data_z),
+        ]
+
+        pest = parmest.Estimator(exp_list, obj_function="SSE")
+        obj, theta = pest.theta_est()
+        cov = pest.cov_est(method="finite_difference")
+
+        J = np.array([t for t in data_y] + [2.0 * t for t in data_z])
+        b = np.array(list(data_y.values()) + list(data_z.values()))
+        theta_hat = (J @ b) / (J @ J)
+        rss = np.sum((b - J * theta_hat) ** 2)
+        var_expected = rss / (len(b) - 1) / (J @ J)
+
+        self.assertEqual(parmest._count_total_experiments(exp_list), 5)
+        self.assertAlmostEqual(theta["theta"], theta_hat, places=6)
+        self.assertAlmostEqual(cov.loc["theta", "theta"], var_expected, places=6)
+
+
 ###########################
 # tests for deprecated UI #
 ###########################
