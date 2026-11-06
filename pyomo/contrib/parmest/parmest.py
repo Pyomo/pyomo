@@ -206,7 +206,7 @@ def _validate_prior_FIM(prior_FIM, require_psd=True):
             raise ValueError("prior_FIM must be positive semi-definite.")
 
 
-def _calculate_L2_penalty(model, prior_FIM, theta_ref=None):
+def _calculate_L2_penalty(model, prior_FIM, theta_ref=None, theta_vars=None):
     """
     Calculates (theta - theta_ref)^T * prior_FIM * (theta - theta_ref)
     using label-based alignment for safety and subsets for efficiency.
@@ -220,6 +220,13 @@ def _calculate_L2_penalty(model, prior_FIM, theta_ref=None):
     theta_ref: dict, optional
         Reference parameter values used in regularization.
         If None, defaults to the current parameter values in the model.
+    theta_vars: dict, optional
+        Mapping from parameter name to the Pyomo component used for theta in
+        the quadratic form. If None, the unknown parameters of ``model`` are
+        used. The Estimator passes the parent (extensive form) theta
+        variables here so the penalty is added once, not once per experiment.
+        Parameter names and the default ``theta_ref`` still come from
+        ``model``.
     Returns
     -------
     expr : Pyomo expression
@@ -276,8 +283,9 @@ def _calculate_L2_penalty(model, prior_FIM, theta_ref=None):
 
     # Construct the Quadratic Form (The L2 term)
     # Create the (theta - theta_ref) vector, ensuring alignment by parameter name
+    var_map = param_map if theta_vars is None else theta_vars
     delta_params = np.array(
-        [param_map[p] - theta_ref[p] for p in common_params]
+        [var_map[p] - theta_ref[p] for p in common_params]
     )  # (theta - theta_ref) vector
 
     # Compute the quadratic form: delta^T * FIM * delta
@@ -310,6 +318,13 @@ def L2_regularized_objective(
     -------
     expr : Pyomo expression
         Expression representing the L2-regularized objective
+
+    Notes
+    -----
+    This builds the regularized objective of a single model. The
+    ``Estimator`` does not use it per experiment: it adds the
+    regularization term once to the combined objective of all
+    experiments, on the shared theta variables.
     """
 
     # Calculate the L2 penalty term
@@ -1009,6 +1024,13 @@ class Estimator:
     regularization_weight: float, optional
         Weighting factor for the regularization term. Used with
         ``regularization="L2"``. Default is 1.0.
+        The regularization term is added once to the combined objective
+        of all experiments, not once per experiment. With
+        ``obj_function="SSE_weighted"``, the estimate is therefore the MAP
+        estimate for a Gaussian prior with mean ``theta_ref`` and precision
+        ``regularization_weight * prior_FIM``, whatever the number of
+        experiments, and ``cov_est`` returns
+        ``inv(sum_k FIM_k + regularization_weight * prior_FIM)``.
     """
 
     # The singledispatchmethod decorator is used here as a deprecation
@@ -1271,24 +1293,19 @@ class Estimator:
                 self.covariance_objective = None
                 base_objective = self.obj_function
 
-            if self.regularization is None:
-                second_stage_rule = base_objective
-            elif self.regularization == RegularizationType.L2:
-                second_stage_rule = lambda m: L2_regularized_objective(
-                    m,
-                    prior_FIM=self.prior_FIM,
-                    theta_ref=self.theta_ref,
-                    regularization_weight=self.regularization_weight,
-                    obj_function=base_objective,
-                )
-            else:
+            if self.regularization is not None and (
+                self.regularization != RegularizationType.L2
+            ):
                 raise ValueError(
                     f"Unsupported regularization option: {self.regularization}. "
                     f"Choose from {[e.value for e in RegularizationType]}."
                 )
 
+            # SecondStageCost is the data term of this experiment only. The
+            # regularization (prior) term is added once to the combined
+            # objective in _create_scenario_blocks, not once per experiment.
             model.FirstStageCost = pyo.Expression(expr=0)
-            model.SecondStageCost = pyo.Expression(rule=second_stage_rule)
+            model.SecondStageCost = pyo.Expression(rule=base_objective)
 
             def TotalCost_rule(model):
                 return model.FirstStageCost + model.SecondStageCost
@@ -1426,19 +1443,79 @@ class Estimator:
             for obj in block.component_objects(pyo.Objective):
                 obj.deactivate()
 
+        # Regularization (prior) term, added once to the combined objective.
+        # It is written on the parent theta variables, so it counts once no
+        # matter how many experiments (S) are in this solve (including
+        # bootstrap and leave-N-out subsets). Parent theta variables that are
+        # fixed (e.g., fix_theta=True) enter the penalty as constants at their
+        # fixed values.
+        model.parmest_L2_penalty = pyo.Expression(
+            expr=self._regularization_penalty(model, template_model)
+        )
+
         def total_obj(m):
+            # Combined objective, averaged over the S experiments:
+            #   (1/S) * [sum_k SecondStageCost_k + w * penalty(theta)]
+            # Its minimizer is the MAP estimate with prior precision w*M0, and
+            # S times its Hessian is sum_k M_k + w*M0 (for SSE_weighted).
             return (
                 sum(
                     block.Total_Cost_Objective.expr
                     for block in m.exp_scenarios.values()
                 )
-                / self.obj_probability_constant
-            )
+                + m.parmest_L2_penalty
+            ) / self.obj_probability_constant
 
         model.Obj = pyo.Objective(rule=total_obj, sense=pyo.minimize)
 
         self.ef_instance = model
         return model
+
+    def _regularization_penalty(self, model, template_model):
+        """
+        Regularization term of the combined objective, on the parent theta
+        variables of the extensive form model.
+
+        Parameters
+        ----------
+        model : ConcreteModel
+            Extensive form model with parent theta variables ``parmest_theta``
+        template_model : ConcreteModel
+            Labeled parmest model of the first experiment. Provides the
+            parameter names and, if ``theta_ref`` is None, the reference
+            values (the initialized parameter values).
+
+        Returns
+        -------
+        expr : Pyomo expression or float
+            ``regularization_weight * (theta - theta_ref)^T prior_FIM
+            (theta - theta_ref)``, multiplied by 1/2 for ``SSE`` and
+            ``SSE_weighted`` (which also have a 1/2 in front of the data
+            term). Zero if no regularization is used.
+        """
+        if self.regularization is None or not self.obj_function:
+            # Without a parmest-built objective the model is used "as is"
+            # (as before, regularization is only applied with obj_function)
+            return 0.0
+        if self.regularization != RegularizationType.L2:
+            raise ValueError(
+                f"Unsupported regularization option: {self.regularization}. "
+                f"Choose from {[e.value for e in RegularizationType]}."
+            )
+
+        theta_vars = {name: model.parmest_theta[name] for name in model.parmest_theta}
+        l2_term = _calculate_L2_penalty(
+            template_model,
+            prior_FIM=self.prior_FIM,
+            theta_ref=self.theta_ref,
+            theta_vars=theta_vars,
+        )
+        if getattr(self, "covariance_objective", None) in (SSE, SSE_weighted):
+            # SSE and SSE_weighted have a 1/2 in front of the (weighted) sum
+            # of squared errors, so the same factor is applied to the prior
+            # term (as in L2_regularized_objective)
+            l2_term = 0.5 * l2_term
+        return self.regularization_weight * l2_term
 
     def _Q_opt(
         self,

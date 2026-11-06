@@ -1732,10 +1732,12 @@ class TestRegularizationCore(unittest.TestCase):
             regularization_weight=1.0,
         )
 
-        # zero residuals, so the objective is the penalty 0.5 * 2.0 (with the
-        # 1/2 of SSE); counting it once per scenario would give 2.0
+        # Both experiments fit exactly at theta = (0, 1), so the objective is
+        # the prior term alone, with the 1/2 of SSE, counted once and averaged
+        # over S = 2: (0 + 0 + 0.5 * 2 * 1**2) / 2 = 0.5. (Counting it once
+        # per experiment would give (1 + 1) / 2 = 1.)
         obj_val = self._obj_at_theta(pest, 0.0, 1.0)
-        self.assertAlmostEqual(obj_val, 1.0)
+        self.assertAlmostEqual(obj_val, 0.5)
 
     def test_regularization_requires_explicit_option_when_prior_supplied(self):
         # Guardrail: passing prior/FIM arguments without selecting a
@@ -2178,6 +2180,307 @@ class TestRegularizationCore(unittest.TestCase):
 
         # SSE and the L2 penalty both include a 1/2 (7.0 without it)
         self.assertAlmostEqual(obj_val, 3.5)
+
+
+class LinearGaussianExperiment(Experiment):
+    """
+    Linear-Gaussian experiment y_i = theta0 + theta1 * x_i + e_i, with known
+    measurement error standard deviation sigma. One experiment can hold any
+    number of data points, so the same data can be split into different
+    numbers of experiments.
+    """
+
+    def __init__(self, x, y, sigma, theta_init=(1.0, 1.0)):
+        self.x_data = [float(v) for v in x]
+        self.y_data = [float(v) for v in y]
+        self.sigma = float(sigma)
+        self.theta_init = theta_init
+        self.model = None
+
+    def create_model(self):
+        m = pyo.ConcreteModel()
+        m.theta0 = pyo.Var(initialize=self.theta_init[0])
+        m.theta1 = pyo.Var(initialize=self.theta_init[1])
+        m.idx = pyo.Set(initialize=range(len(self.x_data)))
+        m.x = pyo.Param(m.idx, initialize=dict(enumerate(self.x_data)))
+        m.y = pyo.Var(m.idx, initialize=dict(enumerate(self.y_data)))
+        m.y_link = pyo.Constraint(
+            m.idx, rule=lambda m, i: m.y[i] == m.theta0 + m.theta1 * m.x[i]
+        )
+        self.model = m
+
+    def label_model(self):
+        m = self.model
+        m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+        m.experiment_outputs.update((m.y[i], self.y_data[i]) for i in m.idx)
+        m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+        m.unknown_parameters.update(
+            (k, pyo.ComponentUID(k)) for k in [m.theta0, m.theta1]
+        )
+        m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+        m.measurement_error.update((m.y[i], self.sigma) for i in m.idx)
+
+    def get_labeled_model(self):
+        if self.model is None:
+            self.create_model()
+            self.label_model()
+        return self.model
+
+
+def _k_aug_available():
+    return pyo.SolverFactory("k_aug").available(exception_flag=False) and (
+        pyo.SolverFactory("dot_sens").available(exception_flag=False)
+    )
+
+
+@unittest.skipIf(
+    not parmest.parmest_available,
+    "Cannot test parmest regularization: required dependencies are missing",
+)
+@unittest.skipUnless(ipopt_available, "Test requires ipopt")
+class TestRegularizationMultipleExperiments(unittest.TestCase):
+    """
+    The L2 prior must count once, whatever the number of experiments S.
+    For the linear-Gaussian model with the SSE_weighted objective, the
+    estimate and covariance must equal the closed-form Gaussian posterior
+
+        V = (X^T X / sigma^2 + w M0)^-1
+        theta_hat = V (X^T y / sigma^2 + w M0 theta_ref)
+
+    for every covariance method.
+    """
+
+    theta_names = ["theta0", "theta1"]
+    x = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+    # y = 2 + 0.5 x + fixed noise
+    y = [2.1, 2.3, 3.15, 3.45, 4.2, 4.4]
+    sigma = 0.2
+    prior_fim = pd.DataFrame(
+        [[50.0, 10.0], [10.0, 400.0]],
+        index=["theta0", "theta1"],
+        columns=["theta0", "theta1"],
+    )
+    theta_ref = {"theta0": 1.5, "theta1": 0.8}
+    weight = 0.5
+
+    def _exp_list(self, n_split):
+        # Split the same data into n_split experiments of equal size
+        chunks = np.array_split(np.arange(len(self.x)), n_split)
+        return [
+            LinearGaussianExperiment(
+                [self.x[i] for i in c], [self.y[i] for i in c], self.sigma
+            )
+            for c in chunks
+        ]
+
+    def _estimator(self, exp_list, obj_function="SSE_weighted", weight=None):
+        return parmest.Estimator(
+            exp_list,
+            obj_function=obj_function,
+            regularization="L2",
+            prior_FIM=self.prior_fim,
+            theta_ref=self.theta_ref,
+            regularization_weight=self.weight if weight is None else weight,
+        )
+
+    def _closed_form(self, idx=None, weight=None):
+        # Gaussian posterior of the data points in idx (all data by default)
+        w = self.weight if weight is None else weight
+        idx = range(len(self.x)) if idx is None else idx
+        X = np.array([[1.0, self.x[i]] for i in idx])
+        y = np.array([self.y[i] for i in idx])
+        M0 = self.prior_fim.loc[self.theta_names, self.theta_names].values
+        theta0 = np.array([self.theta_ref[n] for n in self.theta_names])
+        precision = X.T @ X / self.sigma**2 + w * M0
+        V = np.linalg.inv(precision)
+        theta_hat = V @ (X.T @ y / self.sigma**2 + w * M0 @ theta0)
+        return theta_hat, V
+
+    def _theta_array(self, theta):
+        return np.array([theta[n] for n in self.theta_names])
+
+    def _cov_array(self, cov):
+        return cov.loc[self.theta_names, self.theta_names].values
+
+    def test_split_invariance(self):
+        # The same data as 1, 2, 3 or 6 experiments gives the same estimate
+        # and covariance
+        results = {}
+        for n_split in [1, 2, 3, 6]:
+            pest = self._estimator(self._exp_list(n_split))
+            _, theta = pest.theta_est()
+            cov = pest.cov_est()
+            results[n_split] = (self._theta_array(theta), self._cov_array(cov))
+
+        theta_1, cov_1 = results[1]
+        for n_split in [2, 3, 6]:
+            theta_s, cov_s = results[n_split]
+            np.testing.assert_allclose(theta_s, theta_1, rtol=1e-6, atol=1e-8)
+            np.testing.assert_allclose(cov_s, cov_1, rtol=1e-5, atol=1e-10)
+
+    def test_split_invariance_sse(self):
+        # The estimate with the unweighted SSE objective is also invariant
+        estimates = []
+        for n_split in [1, 2, 6]:
+            pest = self._estimator(self._exp_list(n_split), obj_function="SSE")
+            _, theta = pest.theta_est()
+            estimates.append(self._theta_array(theta))
+        for est in estimates[1:]:
+            np.testing.assert_allclose(est, estimates[0], rtol=1e-6, atol=1e-8)
+
+    def test_linear_gaussian_closed_form_posterior(self):
+        theta_expected, V_expected = self._closed_form()
+        for n_split in [1, 3]:
+            pest = self._estimator(self._exp_list(n_split))
+            obj, theta = pest.theta_est()
+            cov = pest.cov_est(method="finite_difference")
+            np.testing.assert_allclose(
+                self._theta_array(theta), theta_expected, rtol=1e-6, atol=1e-8
+            )
+            np.testing.assert_allclose(
+                self._cov_array(cov), V_expected, rtol=1e-5, atol=1e-10
+            )
+
+            # Objective: (1/S) * [WSSE + (w/2) (theta - theta_ref)^T M0 (...)]
+            X = np.column_stack([np.ones(len(self.x)), self.x])
+            r = (np.array(self.y) - X @ theta_expected) / self.sigma
+            delta = theta_expected - self._theta_array(self.theta_ref)
+            M0 = self.prior_fim.loc[self.theta_names, self.theta_names].values
+            expected_obj = (
+                0.5 * r @ r + 0.5 * self.weight * delta @ M0 @ delta
+            ) / n_split
+            self.assertAlmostEqual(obj, expected_obj, places=6)
+
+    @unittest.skipUnless(pynumero_ASL_available, "test requires libpynumero_ASL")
+    def test_reduced_hessian_matches_closed_form_posterior(self):
+        # Before the prior was counted once, the reduced Hessian covariance
+        # was (sum_k M_k + S w M0)^-1
+        _, V_expected = self._closed_form()
+        for n_split in [1, 2, 3]:
+            pest = self._estimator(self._exp_list(n_split))
+            pest.theta_est()
+            cov_rh = pest.cov_est(method="reduced_hessian")
+            cov_fd = pest.cov_est(method="finite_difference")
+            np.testing.assert_allclose(
+                self._cov_array(cov_rh), V_expected, rtol=1e-5, atol=1e-10
+            )
+            np.testing.assert_allclose(
+                self._cov_array(cov_rh), self._cov_array(cov_fd), rtol=1e-5
+            )
+
+    @unittest.skipUnless(_k_aug_available(), "test requires k_aug and dot_sens")
+    def test_kaug_matches_closed_form_posterior(self):
+        _, V_expected = self._closed_form()
+        pest = self._estimator(self._exp_list(3))
+        pest.theta_est()
+        cov_kaug = pest.cov_est(method="automatic_differentiation_kaug")
+        np.testing.assert_allclose(
+            self._cov_array(cov_kaug), V_expected, rtol=1e-5, atol=1e-10
+        )
+
+    def test_leaveNout_uses_prior_once_per_subset(self):
+        # Each leave-one-out subset of S - 1 experiments uses the prior once
+        exp_list = self._exp_list(3)
+        chunks = np.array_split(np.arange(len(self.x)), 3)
+        pest = self._estimator(exp_list)
+        results = pest.theta_est_leaveNout(1, return_samples=True)
+        self.assertEqual(len(results), 3)
+        for _, theta in results.iterrows():
+            left_out = list(theta["lNo"])
+            idx = np.concatenate([chunks[i] for i in range(3) if i not in left_out])
+            theta_expected, _ = self._closed_form(idx=idx)
+            np.testing.assert_allclose(
+                self._theta_array(theta), theta_expected, rtol=1e-6, atol=1e-8
+            )
+
+    def test_single_experiment_unchanged(self):
+        # With S = 1 the combined objective is the single-experiment
+        # regularized objective built by L2_regularized_objective, as before
+        exp = LinearGaussianExperiment(self.x, self.y, self.sigma)
+        pest = self._estimator([exp])
+        obj, theta = pest.theta_est()
+
+        m = exp.get_labeled_model().clone()
+        m.obj = pyo.Objective(
+            expr=parmest.L2_regularized_objective(
+                m,
+                prior_FIM=self.prior_fim,
+                theta_ref=self.theta_ref,
+                regularization_weight=self.weight,
+                obj_function=parmest.SSE_weighted,
+            )
+        )
+        pyo.SolverFactory("ipopt").solve(m)
+
+        self.assertAlmostEqual(obj, pyo.value(m.obj), places=8)
+        self.assertAlmostEqual(theta["theta0"], pyo.value(m.theta0), places=6)
+        self.assertAlmostEqual(theta["theta1"], pyo.value(m.theta1), places=6)
+
+        theta_expected, V_expected = self._closed_form()
+        np.testing.assert_allclose(
+            self._theta_array(theta), theta_expected, rtol=1e-6, atol=1e-8
+        )
+        np.testing.assert_allclose(
+            self._cov_array(pest.cov_est()), V_expected, rtol=1e-5, atol=1e-10
+        )
+
+    def test_single_experiment_unchanged_sse(self):
+        # With S = 1 and the unweighted SSE objective, the combined objective
+        # is the single-experiment regularized objective built by
+        # L2_regularized_objective, which puts the 1/2 of SSE on the prior too
+        exp = LinearGaussianExperiment(self.x, self.y, self.sigma)
+        pest = self._estimator([exp], obj_function="SSE")
+        obj, theta = pest.theta_est()
+
+        m = exp.get_labeled_model().clone()
+        m.obj = pyo.Objective(
+            expr=parmest.L2_regularized_objective(
+                m,
+                prior_FIM=self.prior_fim,
+                theta_ref=self.theta_ref,
+                regularization_weight=self.weight,
+                obj_function=parmest.SSE,
+            )
+        )
+        pyo.SolverFactory("ipopt").solve(m)
+
+        self.assertAlmostEqual(obj, pyo.value(m.obj), places=8)
+        self.assertAlmostEqual(theta["theta0"], pyo.value(m.theta0), places=6)
+        self.assertAlmostEqual(theta["theta1"], pyo.value(m.theta1), places=6)
+
+    def test_sse_matches_closed_form_map(self):
+        # The SSE objective (1/S) [0.5 sum r^2 + 0.5 w delta^T M0 delta] has
+        # the minimizer (X^T X + w M0)^-1 (X^T y + w M0 theta_ref) for every
+        # split of the data. A prior term counted per experiment, or without
+        # the 1/2 that SSE carries, gives a different minimizer.
+        X = np.column_stack([np.ones(len(self.x)), self.x])
+        y = np.array(self.y)
+        M0 = self.prior_fim.loc[self.theta_names, self.theta_names].values
+        theta0 = self._theta_array(self.theta_ref)
+        theta_expected = np.linalg.solve(
+            X.T @ X + self.weight * M0, X.T @ y + self.weight * M0 @ theta0
+        )
+        for n_split in [1, 2, 6]:
+            pest = self._estimator(self._exp_list(n_split), obj_function="SSE")
+            _, theta = pest.theta_est()
+            np.testing.assert_allclose(
+                self._theta_array(theta), theta_expected, rtol=1e-6, atol=1e-8
+            )
+
+    def test_objective_at_theta_counts_prior_once(self):
+        # At a fixed theta, the objective is (1/S) [WSSE + (w/2) delta^T M0 delta]
+        theta = {"theta0": 1.0, "theta1": 1.0}
+        X = np.column_stack([np.ones(len(self.x)), self.x])
+        r = (np.array(self.y) - X @ self._theta_array(theta)) / self.sigma
+        delta = self._theta_array(theta) - self._theta_array(self.theta_ref)
+        M0 = self.prior_fim.loc[self.theta_names, self.theta_names].values
+        total = 0.5 * r @ r + 0.5 * self.weight * delta @ M0 @ delta
+        for n_split in [1, 2, 6]:
+            pest = self._estimator(self._exp_list(n_split))
+            obj = pest.objective_at_theta(theta_values=pd.DataFrame([theta])).iloc[0][
+                "obj"
+            ]
+            self.assertAlmostEqual(obj, total / n_split, places=8)
 
 
 class LinearThetaExperiment(Experiment):
