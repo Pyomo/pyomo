@@ -640,8 +640,12 @@ def get_master_dr_degree(master_data):
                 len(unique_scenarios)
                 >= 2 + len(nom_scenario_blk.effective_uncertain_dimensions)
                 or
-                # rank check reveals affine dependence
-                np.linalg.matrix_rank(unique_scenarios[1:] - unique_scenarios[0])
+                # rank check reveals affine dependence.
+                # use conservative rtol to avoid
+                # false affine independence
+                np.linalg.matrix_rank(
+                    unique_scenarios[1:] - unique_scenarios[0], rtol=1e-6
+                )
                 != len(unique_scenarios) - 1
             )
         )
