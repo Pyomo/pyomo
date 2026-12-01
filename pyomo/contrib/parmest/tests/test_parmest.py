@@ -739,111 +739,16 @@ class TestModelVariants(unittest.TestCase):
                 RooneyBieglerExperimentIndexedParams(self.data.loc[i, :])
             )
 
-        def rooney_biegler_vars(data):
-            model = pyo.ConcreteModel()
-
-            model.asymptote = pyo.Var(initialize=15)
-            model.rate_constant = pyo.Var(initialize=0.5)
-            model.asymptote.fixed = True  # parmest will unfix theta variables
-            model.rate_constant.fixed = True
-
-            # Add the experiment inputs
-            model.h = pyo.Var(initialize=data["hour"].iloc[0], bounds=(0, 10))
-
-            # Fix the experiment inputs
-            model.h.fix()
-
-            # Add experiment outputs
-            model.y = pyo.Var(initialize=data['y'].iloc[0], within=pyo.PositiveReals)
-
-            # Define the model equations
-            def response_rule(m):
-                return m.y == m.asymptote * (1 - pyo.exp(-m.rate_constant * m.h))
-
-            model.response_con = pyo.Constraint(rule=response_rule)
-
-            return model
-
-        class RooneyBieglerExperimentVars(RooneyBieglerExperiment):
-
-            def create_model(self):
-                data_df = self.data.to_frame().transpose()
-                self.model = rooney_biegler_vars(data_df)
-
-            def label_model(self):
-
-                m = self.model
-
-                m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.experiment_outputs.update([(m.y, self.data["y"])])
-
-                m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.unknown_parameters.update(
-                    (k, pyo.ComponentUID(k)) for k in [m.asymptote, m.rate_constant]
-                )
-                m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.measurement_error.update([(m.y, None)])
-
         rooney_biegler_vars_exp_list = []
         for i in range(self.data.shape[0]):
             rooney_biegler_vars_exp_list.append(
-                RooneyBieglerExperimentVars(self.data.loc[i, :])
+                RooneyBieglerExperiment(self.data.loc[i, :])
             )
-
-        def rooney_biegler_indexed_vars(data):
-            model = pyo.ConcreteModel()
-
-            model.var_names = pyo.Set(initialize=["asymptote", "rate_constant"])
-            model.theta = pyo.Var(
-                model.var_names, initialize={"asymptote": 15, "rate_constant": 0.5}
-            )
-            model.theta["asymptote"].fixed = (
-                True  # parmest will unfix theta variables, even when they are indexed
-            )
-            model.theta["rate_constant"].fixed = True
-
-            # Add the experiment inputs
-            model.h = pyo.Var(initialize=data["hour"].iloc[0], bounds=(0, 10))
-
-            # Fix the experiment inputs
-            model.h.fix()
-
-            # Add experiment outputs
-            model.y = pyo.Var(initialize=data['y'].iloc[0], within=pyo.PositiveReals)
-
-            # Define the model equations
-            def response_rule(m):
-                return m.y == m.theta["asymptote"] * (
-                    1 - pyo.exp(-m.theta["rate_constant"] * m.h)
-                )
-
-            model.response_con = pyo.Constraint(rule=response_rule)
-
-            return model
-
-        class RooneyBieglerExperimentIndexedVars(RooneyBieglerExperiment):
-
-            def create_model(self):
-                data_df = self.data.to_frame().transpose()
-                self.model = rooney_biegler_indexed_vars(data_df)
-
-            def label_model(self):
-
-                m = self.model
-
-                m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.experiment_outputs.update([(m.y, self.data["y"])])
-
-                m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.unknown_parameters.update((k, pyo.ComponentUID(k)) for k in [m.theta])
-
-                m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.measurement_error.update([(m.y, None)])
 
         self.rooney_biegler_indexed_vars_exp_list = []
         for i in range(self.data.shape[0]):
             self.rooney_biegler_indexed_vars_exp_list.append(
-                RooneyBieglerExperimentIndexedVars(self.data.loc[i, :])
+                RooneyBieglerExperiment(self.data.loc[i, :], param_is_indexed=True)
             )
 
         self.objective_function = 'SSE'

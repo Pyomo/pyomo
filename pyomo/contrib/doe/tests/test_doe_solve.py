@@ -79,64 +79,18 @@ def get_rooney_biegler_experiment(index_vars=False):
 
     Parameters
     ----------
-    index_vars : Boolean
-        Specifies if the Rooney-Biegler model with indexed
-        parameters is used
+    index_vars : Bool,
+        Specifies whether to define the parameters in the
+        Rooney-Biegler model as indexed or scalar variables
+        Default is False, which uses scalar parameter variables
     """
 
     if index_vars:
-
-        class RooneyBieglerExperimentIndexed(RooneyBieglerExperiment):
-            def create_model(self):
-                data = self.data.to_frame().transpose()
-
-                model = pyo.ConcreteModel()
-
-                model.var_names = pyo.Set(initialize=["asymptote", "rate_constant"])
-                model.theta = pyo.Var(model.var_names, initialize=self.theta)
-                model.theta["asymptote"].fix()
-                model.theta["rate_constant"].fix()
-
-                # Add the experiment inputs
-                model.hour = pyo.Var(initialize=data["hour"].iloc[0], bounds=(0, 10))
-
-                # Fix the experiment inputs
-                model.hour.fix()
-
-                # Add experiment outputs
-                model.y = pyo.Var(
-                    initialize=data['y'].iloc[0], within=pyo.PositiveReals
-                )
-
-                # Define the model equations
-                def response_rule(m):
-                    return m.y == m.theta["asymptote"] * (
-                        1 - pyo.exp(-m.theta["rate_constant"] * m.hour)
-                    )
-
-                model.response_con = pyo.Constraint(rule=response_rule)
-
-                self.model = model
-
-            def label_model(self):
-                m = self.model
-
-                m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.experiment_outputs.update([(m.y, self.data["y"])])
-
-                m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.unknown_parameters.update((k, pyo.ComponentUID(k)) for k in [m.theta])
-
-                m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.measurement_error.update([(m.y, self.measure_error)])
-
-                m.experiment_inputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.experiment_inputs.update([(m.hour, self.data['hour'])])
-
-        return RooneyBieglerExperimentIndexed(
+        return RooneyBieglerExperiment(
             data=get_rooney_biegler_data(),
             theta={'asymptote': 15, 'rate_constant': 0.5},
             measure_error=0.1,
+            param_is_indexed=True,
         )
     else:
         return RooneyBieglerExperiment(

@@ -68,7 +68,10 @@ from pyomo.contrib.sensitivity_toolbox.sens import get_dsdp
 
 import pyomo.contrib.parmest.utils as utils
 import pyomo.contrib.parmest.graphics as graphics
-from pyomo.contrib.parmest.utils.model_utils import get_meas_error_covariance_matrix_inv
+from pyomo.contrib.parmest.utils.model_utils import (
+    get_meas_error_covariance_matrix_inv,
+    _expanded_unknown_parameters,
+)
 from pyomo.dae import ContinuousSet
 
 from pyomo.common.deprecation import deprecated
@@ -199,28 +202,6 @@ def _validate_prior_FIM(prior_FIM, require_psd=True):
             raise ValueError("prior_FIM must be positive semi-definite.")
 
 
-def _expanded_unknown_parameter_info(model):
-    """
-    Return scalar unknown parameter components, names, and ComponentUIDs.
-
-    The unknown_parameters suffix may contain either scalar ComponentData
-    objects or indexed components. Indexed components are expanded to their
-    scalar data objects.
-    """
-    theta_components = []
-
-    for c in model.unknown_parameters:
-        if c.is_indexed():
-            theta_components.extend(c.values())
-        else:
-            theta_components.append(c)
-
-    theta_names = tuple(c.name for c in theta_components)
-    theta_cuids = tuple(pyo.ComponentUID(c) for c in theta_components)
-
-    return theta_components, theta_names, theta_cuids
-
-
 def _calculate_L2_penalty(model, prior_FIM, theta_ref=None):
     """
     Calculates (theta - theta_ref)^T * prior_FIM * (theta - theta_ref)
@@ -243,7 +224,7 @@ def _calculate_L2_penalty(model, prior_FIM, theta_ref=None):
     _validate_prior_FIM(prior_FIM, require_psd=True)
 
     # Get current model parameters
-    theta_components, current_param_names, _ = _expanded_unknown_parameter_info(model)
+    theta_components, current_param_names, _ = _expanded_unknown_parameters(model)
     param_map = {p.name: p for p in theta_components}
 
     # Confirm all matching parameters in both prior_FIM index and columns
@@ -585,7 +566,7 @@ def _compute_jacobian(experiment, theta_vals, step, solver, tee, solver_options)
     model = _get_labeled_model(experiment)
 
     # get the parameter data objects
-    param_data_objects, _, _ = _expanded_unknown_parameter_info(model)
+    param_data_objects, _, _ = _expanded_unknown_parameters(model)
 
     # fix the value of the unknown parameters to the estimated values
     for param in param_data_objects:
@@ -887,7 +868,7 @@ def _kaug_FIM(
     model.objective = pyo.Objective(expr=obj_function, sense=pyo.minimize)
 
     # get the parameter data objects
-    param_data_objects, _, _ = _expanded_unknown_parameter_info(model)
+    param_data_objects, _, _ = _expanded_unknown_parameters(model)
 
     # fix the parameter values to the estimated values
     for param in param_data_objects:
@@ -974,7 +955,7 @@ def _expand_prior_FIM(experiment, prior_FIM):
     model = _get_labeled_model(experiment)
 
     # Extract parameter names from the Pyomo model
-    _, param_names, _ = _expanded_unknown_parameter_info(model)
+    _, param_names, _ = _expanded_unknown_parameters(model)
 
     # 1. Expand Prior FIM
     # We reindex to match param_names. Parameters not in prior_FIM
@@ -1148,7 +1129,7 @@ class Estimator:
         theta_names = []
         for experiment in self.exp_list:
             model = _get_labeled_model(experiment)
-            _, expanded_theta_names, _ = _expanded_unknown_parameter_info(model)
+            _, expanded_theta_names, _ = _expanded_unknown_parameters(model)
             theta_names.extend(expanded_theta_names)
         # Utilize list(dict.fromkeys(theta_names)) to preserve parameter
         # order compared with list(set(theta_names)), which had
@@ -1238,7 +1219,7 @@ class Estimator:
         ComponentUIDs are intended for locating equivalent theta components on
         cloned/transferred models.
         """
-        _, theta_names, theta_cuids = _expanded_unknown_parameter_info(model)
+        _, theta_names, theta_cuids = _expanded_unknown_parameters(model)
         return theta_names, theta_cuids
 
     def _create_parmest_model(self, experiment_number):
@@ -1675,7 +1656,7 @@ class Estimator:
                 model = _get_labeled_model(experiment)
 
                 # get the parameter data objects
-                param_data_objects, _, _ = _expanded_unknown_parameter_info(model)
+                param_data_objects, _, _ = _expanded_unknown_parameters(model)
 
                 # fix the value of the unknown parameters to the estimated values
                 for param in param_data_objects:

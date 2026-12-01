@@ -381,3 +381,25 @@ def get_meas_error_covariance_matrix_inv(model, estimated_var=None):
         )
 
     return Sigma_y_inv
+
+
+def _expanded_unknown_parameters(model):
+    """
+    Return scalar unknown parameter components, names, and ComponentUIDs.
+
+    The unknown_parameters suffix may contain either scalar ComponentData
+    objects or indexed components. Indexed components are expanded to their
+    scalar data objects.
+    """
+    theta_components = []
+
+    for c in model.unknown_parameters:
+        if c.is_indexed():
+            theta_components.extend(c.values())
+        else:
+            theta_components.append(c)
+
+    theta_names = tuple(c.name for c in theta_components)
+    theta_cuids = tuple(pyo.ComponentUID(c) for c in theta_components)
+
+    return theta_components, theta_names, theta_cuids
