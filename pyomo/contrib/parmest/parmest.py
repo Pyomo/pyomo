@@ -89,10 +89,10 @@ logger = logging.getLogger(__name__)
 def SSE(model):
     """
     Returns an expression that is used to compute the sum of squared errors
-    ('SSE') objective, assuming Gaussian i.i.d. errors (i.e., the measurements 
-    are assumed to have equal variance, for example, when they are collected 
+    ('SSE') objective, assuming Gaussian i.i.d. errors (i.e., the measurements
+    are assumed to have equal variance, for example, when they are collected
     using the same equipment)
-    For measurement errors with non-constant variance (or standard deviation), 
+    For measurement errors with non-constant variance (or standard deviation),
     the 'SSE_weighted' objective should be used
 
     Parameters

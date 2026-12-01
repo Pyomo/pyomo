@@ -19,6 +19,7 @@ from pyomo.common.dependencies import (
     scipy_available,
     matplotlib,
     matplotlib_available,
+    attempt_import,
 )
 
 # Set matplotlib backend for non-interactive use (for CI testing purposes)
@@ -175,10 +176,7 @@ def get_standard_args(experiment, fd_method, obj_used):
 @unittest.skipIf(not parameterized_available, "parameterized is not available")
 # we use parameterized_class to test DoE solve in cases where the parameters
 # are defined as scalar or indexed variables using the Rooney-Biegler model
-@parameterized.parameterized_class(
-    ("param_is_indexed",),
-    [(False,), (True,),],
-)
+@parameterized.parameterized_class(("param_is_indexed",), [(False,), (True,)])
 class TestRooneyBieglerExampleSolving(unittest.TestCase):
     @unittest.skipIf(not pandas_available, "pandas is not available")
     def test_rooney_biegler_fd_central_solve(self):

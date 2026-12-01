@@ -12,7 +12,6 @@ import os
 import subprocess
 from itertools import product
 from pyomo.common.unittest import pytest
-parameterized, parameterized_available = attempt_import('parameterized')
 import pyomo.common.unittest as unittest
 import pyomo.contrib.parmest.parmest as parmest
 import pyomo.contrib.parmest.graphics as graphics
@@ -20,7 +19,15 @@ import pyomo.contrib.parmest as parmestbase
 import pyomo.environ as pyo
 import pyomo.dae as dae
 
-from pyomo.common.dependencies import numpy as np, pandas as pd, scipy, matplotlib
+from pyomo.common.dependencies import (
+    numpy as np,
+    pandas as pd,
+    scipy,
+    matplotlib,
+    attempt_import,
+)
+
+parameterized, parameterized_available = attempt_import('parameterized')
 from pyomo.common.fileutils import this_file_dir
 from pyomo.contrib.parmest.experiment import Experiment
 from pyomo.contrib.pynumero.asl import AmplInterface

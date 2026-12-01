@@ -18,6 +18,71 @@ import pyomo.environ as pyo
 from pyomo.contrib.parmest.experiment import Experiment
 
 
+def rooney_biegler_model(data, theta=None, param_is_indexed=False):
+    """Create a Pyomo model for the Rooney-Biegler parameter estimation problem.
+
+    This model implements an exponential response function based on Rooney & Biegler (2001).
+    The response is: y = asymptote * (1 - exp(-rate_constant * hour))
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        DataFrame containing 'hour' and 'y' columns for the experiment data point.
+    theta : dict, optional
+        Dictionary with 'asymptote' and 'rate_constant' keys for parameter initialization.
+        Default is {'asymptote': 15, 'rate_constant': 0.5}.
+    param_is_indexed: Bool, optional
+            Specifies whether to define the parameters as indexed or scalar variables
+            Default is False, which uses scalar parameter variables
+
+    Returns
+    -------
+    pyo.ConcreteModel
+        A Pyomo ConcreteModel with fixed parameters, experiment inputs (hour),
+        and response variable (y) with the exponential constraint.
+    """
+    model = pyo.ConcreteModel()
+
+    if theta is None:
+        theta = {'asymptote': 15, 'rate_constant': 0.5}
+
+    if not param_is_indexed:
+        model.asymptote = pyo.Var(initialize=theta['asymptote'])
+        model.rate_constant = pyo.Var(initialize=theta['rate_constant'])
+
+        # Fix the unknown parameters
+        model.asymptote.fix()
+        model.rate_constant.fix()
+    else:
+        model.var_names = pyo.Set(initialize=["asymptote", "rate_constant"])
+        model.theta = pyo.Var(model.var_names, initialize=theta)
+
+        model.theta["asymptote"].fix()
+        model.theta["rate_constant"].fix()
+
+    # Add the experiment inputs
+    model.hour = pyo.Var(initialize=data["hour"].iloc[0], bounds=(0, 10))
+
+    # Fix the experiment inputs
+    model.hour.fix()
+
+    # Add the response variable
+    model.y = pyo.Var(within=pyo.PositiveReals, initialize=data["y"].iloc[0])
+
+    # Define the model equations
+    def response_rule(m):
+        if not param_is_indexed:
+            return m.y == m.asymptote * (1 - pyo.exp(-m.rate_constant * m.hour))
+        else:
+            return m.y == m.theta["asymptote"] * (
+                1 - pyo.exp(-m.theta["rate_constant"] * m.hour)
+            )
+
+    model.response_function = pyo.Constraint(rule=response_rule)
+
+    return model
+
+
 class RooneyBieglerExperiment(Experiment):
     """Experiment class for Rooney-Biegler parameter estimation and design of experiments.
 
@@ -56,44 +121,9 @@ class RooneyBieglerExperiment(Experiment):
             # self.data is a dict
             data_df = pd.DataFrame([self.data])
 
-        m = self.model = pyo.ConcreteModel()
-
-        if self.theta is None:
-            self.theta = {'asymptote': 15, 'rate_constant': 0.5}
-
-        if not self.param_is_indexed:
-            m.asymptote = pyo.Var(initialize=self.theta['asymptote'])
-            m.rate_constant = pyo.Var(initialize=self.theta['rate_constant'])
-
-            # Fix the unknown parameters
-            m.asymptote.fix()
-            m.rate_constant.fix()
-        else:
-            m.var_names = pyo.Set(initialize=["asymptote", "rate_constant"])
-            m.theta = pyo.Var(m.var_names, initialize=self.theta)
-
-            m.theta["asymptote"].fix()
-            m.theta["rate_constant"].fix()
-
-        # Add the experiment inputs
-        m.hour = pyo.Var(initialize=data_df["hour"].iloc[0], bounds=(0, 10))
-
-        # Fix the experiment inputs
-        m.hour.fix()
-
-        # Add the response variable
-        m.y = pyo.Var(within=pyo.PositiveReals, initialize=data_df["y"].iloc[0])
-
-        # Define the model equations
-        def response_rule(m):
-            if not self.param_is_indexed:
-                return m.y == m.asymptote * (1 - pyo.exp(-m.rate_constant * m.hour))
-            else:
-                return m.y == m.theta["asymptote"] * (
-                    1 - pyo.exp(-m.theta["rate_constant"] * m.hour)
-                )
-
-        m.response_function = pyo.Constraint(rule=response_rule)
+        self.model = rooney_biegler_model(
+            data_df, theta=self.theta, param_is_indexed=self.param_is_indexed
+        )
 
     def label_model(self):
 

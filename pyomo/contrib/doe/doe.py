@@ -1742,8 +1742,9 @@ class DesignOfExperiments:
 
         # Check that measurement errors exist
         try:
-            meas_error = [k.name for k in model.measurement_error
-                          if not isinstance(k, tuple)]
+            meas_error = [
+                k.name for k in model.measurement_error if not isinstance(k, tuple)
+            ]
         except:
             raise RuntimeError(
                 "Experiment model does not have suffix " + '"measurement_error".'
