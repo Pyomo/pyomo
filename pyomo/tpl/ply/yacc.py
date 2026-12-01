@@ -3312,7 +3312,7 @@ def yacc(method='LALR', debug=yaccdebug, module=None, tabmodule=tab_module, star
         else:
             debuglog = NullLogger()
 
-    debuglog.info('Created by PLY version %s (http://www.dabeaz.com/ply)', __version__)
+    debuglog.info('Created by PLY version %s', __version__)
 
     errors = False
 
