@@ -60,7 +60,7 @@ from pyomo.contrib.doe.utils import (
 from pyomo.contrib.parmest.utils.model_utils import (
     _build_meas_error_covariance_matrix,
     get_meas_error_covariance_matrix_inv,
-    _expanded_unknown_parameters,
+    expanded_unknown_parameters,
 )
 
 from pyomo.opt import SolverStatus
@@ -453,7 +453,7 @@ class DesignOfExperiments:
             for k in model.scenario_blocks[0].experiment_outputs
         ]
         self.results["Unknown Parameters"] = self.get_unknown_parameter_values()
-        unknown_params, _, _ = _expanded_unknown_parameters(model.scenario_blocks[0])
+        unknown_params, _, _ = expanded_unknown_parameters(model.scenario_blocks[0])
         self.results["Unknown Parameter Names"] = [
             str(pyo.ComponentUID(k, context=model.scenario_blocks[0]))
             for k in unknown_params
@@ -622,7 +622,7 @@ class DesignOfExperiments:
         self.check_model_labels(model=model)
 
         # Set length values for the model features
-        unknown_params, _, _ = _expanded_unknown_parameters(model)
+        unknown_params, _, _ = expanded_unknown_parameters(model)
         self.n_parameters = len(unknown_params)
         self.n_measurement_error = len(
             [k for k in model.measurement_error if hasattr(k, "name")]
@@ -676,7 +676,7 @@ class DesignOfExperiments:
             model.del_component(model.parameter_scenarios)
         model.parameter_scenarios = pyo.Suffix(direction=pyo.Suffix.LOCAL)
 
-        unknown_params, _, _ = _expanded_unknown_parameters(model)
+        unknown_params, _, _ = expanded_unknown_parameters(model)
         unknown_params_val = {p.name: p.value for p in unknown_params}
 
         # Populate parameter scenarios, and scenario
@@ -833,7 +833,7 @@ class DesignOfExperiments:
 
         self.solver.solve(model, tee=self.tee)
 
-        unknown_params, _, _ = _expanded_unknown_parameters(model)
+        unknown_params, _, _ = expanded_unknown_parameters(model)
 
         # Probe the solved model for dsdp results (sensitivities s.t. parameters)
         params_dict = {p.name: p.value for p in unknown_params}
@@ -937,7 +937,7 @@ class DesignOfExperiments:
         self._generate_scenario_blocks(model=model)
 
         # Set names for indexing sensitivity matrix (jacobian) and FIM
-        unknown_params, _, _ = _expanded_unknown_parameters(model.scenario_blocks[0])
+        unknown_params, _, _ = expanded_unknown_parameters(model.scenario_blocks[0])
         scen_block_ind = min(
             [k.name.split(".").index("scenario_blocks[0]") for k in unknown_params]
         )
@@ -1205,7 +1205,7 @@ class DesignOfExperiments:
         self.check_model_labels(model=model.base_model)
 
         # Gather lengths of label structures for later use in the model build process
-        unknown_params, _, _ = _expanded_unknown_parameters(model.base_model)
+        unknown_params, _, _ = expanded_unknown_parameters(model.base_model)
         self.n_parameters = len(unknown_params)
         self.n_measurement_error = len(
             [k for k in model.base_model.measurement_error if hasattr(k, "name")]
@@ -1241,7 +1241,7 @@ class DesignOfExperiments:
         # are associated with parameters
         model.parameter_scenarios = pyo.Suffix(direction=pyo.Suffix.LOCAL)
 
-        unknown_params, _, _ = _expanded_unknown_parameters(model.base_model)
+        unknown_params, _, _ = expanded_unknown_parameters(model.base_model)
         unknown_params_val = {p.name: p.value for p in unknown_params}
 
         # Populate parameter scenarios, and scenario
@@ -1728,7 +1728,7 @@ class DesignOfExperiments:
 
         # Check that unknown parameters exist
         try:
-            unknown_params, _, _ = _expanded_unknown_parameters(model)
+            unknown_params, _, _ = expanded_unknown_parameters(model)
         except:
             raise RuntimeError(
                 "Experiment model does not have suffix " + '"unknown_parameters".'
@@ -2706,12 +2706,10 @@ class DesignOfExperiments:
                     "`get_unknown_parameter_values`"
                 )
 
-            unknown_params, _, _ = _expanded_unknown_parameters(
-                model.scenario_blocks[0]
-            )
+            unknown_params, _, _ = expanded_unknown_parameters(model.scenario_blocks[0])
             theta_vals = [pyo.value(k) for k in unknown_params]
         else:
-            unknown_params, _, _ = _expanded_unknown_parameters(model)
+            unknown_params, _, _ = expanded_unknown_parameters(model)
             theta_vals = [pyo.value(k) for k in unknown_params]
 
         return theta_vals

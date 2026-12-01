@@ -383,7 +383,7 @@ def get_meas_error_covariance_matrix_inv(model, estimated_var=None):
     return Sigma_y_inv
 
 
-def _expanded_unknown_parameters(model):
+def expanded_unknown_parameters(model):
     """
     Return scalar unknown parameter components, names, and ComponentUIDs.
 
