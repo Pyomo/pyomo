@@ -459,10 +459,13 @@ class DesignOfExperiments:
             for k in unknown_params
         ]
         self.results["Measurement Error"] = self.get_measurement_error_values()
+        # measurement-error covariance entries are supplied using tuples
+        # here, we are interested in getting the measurement-error standard deviation
+        # single component keys represent measurement-error standard deviations
         self.results["Measurement Error Names"] = [
             str(pyo.ComponentUID(k, context=model.scenario_blocks[0]))
             for k in model.scenario_blocks[0].measurement_error
-            if hasattr(k, "name")
+            if not isinstance(k, tuple)
         ]
 
         self.results["Prior FIM"] = [list(row) for row in list(self.prior_FIM)]
@@ -624,8 +627,11 @@ class DesignOfExperiments:
         # Set length values for the model features
         unknown_params, _, _ = expanded_unknown_parameters(model)
         self.n_parameters = len(unknown_params)
+        # measurement-error covariance entries are supplied using tuples
+        # here, we are interested in getting the measurement-error standard deviation
+        # single component keys represent measurement-error standard deviations
         self.n_measurement_error = len(
-            [k for k in model.measurement_error if hasattr(k, "name")]
+            [k for k in model.measurement_error if not isinstance(k, tuple)]
         )
         self.n_experiment_inputs = len(model.experiment_inputs)
         self.n_experiment_outputs = len(model.experiment_outputs)
@@ -1208,7 +1214,7 @@ class DesignOfExperiments:
         unknown_params, _, _ = expanded_unknown_parameters(model.base_model)
         self.n_parameters = len(unknown_params)
         self.n_measurement_error = len(
-            [k for k in model.base_model.measurement_error if hasattr(k, "name")]
+            [k for k in model.base_model.measurement_error if not isinstance(k, tuple)]
         )
         self.n_experiment_inputs = len(model.base_model.experiment_inputs)
         self.n_experiment_outputs = len(model.base_model.experiment_outputs)
@@ -1736,7 +1742,8 @@ class DesignOfExperiments:
 
         # Check that measurement errors exist
         try:
-            meas_error = [k.name for k in model.measurement_error if hasattr(k, "name")]
+            meas_error = [k.name for k in model.measurement_error
+                          if not isinstance(k, tuple)]
         except:
             raise RuntimeError(
                 "Experiment model does not have suffix " + '"measurement_error".'

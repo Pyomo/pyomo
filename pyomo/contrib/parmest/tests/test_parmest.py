@@ -12,7 +12,7 @@ import os
 import subprocess
 from itertools import product
 from pyomo.common.unittest import pytest
-from parameterized import parameterized, parameterized_class
+parameterized, parameterized_available = attempt_import('parameterized')
 import pyomo.common.unittest as unittest
 import pyomo.contrib.parmest.parmest as parmest
 import pyomo.contrib.parmest.graphics as graphics
@@ -43,11 +43,12 @@ _RANDOM_SEED_FOR_TESTING = 524
     "Cannot test parmest: required dependencies are missing",
 )
 @unittest.skipIf(not ipopt_available, "The 'ipopt' command is not available")
+@unittest.skipIf(not parameterized_available, "parameterized is not available")
 
 # we use parameterized_class to test the two objective functions
 # over the two cases of the measurement error. Included a third objective function
 # to test the error message when an incorrect objective function is supplied
-@parameterized_class(
+@parameterized.parameterized_class(
     ("measurement_std", "objective_function"),
     [
         (None, "SSE"),
@@ -212,7 +213,7 @@ class TestParmestCovEst(unittest.TestCase):
     # test the covariance calculation of the three supported methods
     # added a 'unsupported_method' to test the error message when the method supplied
     # is not supported
-    @parameterized.expand(
+    @parameterized.parameterized.expand(
         [
             ("finite_difference"),
             ("automatic_differentiation_kaug"),

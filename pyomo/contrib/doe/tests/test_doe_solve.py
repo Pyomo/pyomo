@@ -43,6 +43,7 @@ if scipy_available:
     from pyomo.contrib.parmest.examples.rooney_biegler.rooney_biegler import (
         RooneyBieglerExperiment,
     )
+parameterized, parameterized_available = attempt_import('parameterized')
 from pyomo.contrib.doe.utils import rescale_FIM
 from pyomo.contrib.doe.examples.rooney_biegler_doe_example import run_rooney_biegler_doe
 from pyomo.contrib.parmest.utils.model_utils import get_meas_error_covariance_matrix_inv
@@ -71,7 +72,7 @@ def get_rooney_biegler_data():
     return data.iloc[0]
 
 
-def get_rooney_biegler_experiment(index_vars=False):
+def get_rooney_biegler_experiment(param_is_indexed=False):
     """Get a fresh RooneyBieglerExperiment instance for testing.
 
     Creates a new experiment instance to ensure test isolation.
@@ -79,13 +80,13 @@ def get_rooney_biegler_experiment(index_vars=False):
 
     Parameters
     ----------
-    index_vars : Bool,
+    param_is_indexed : Bool,
         Specifies whether to define the parameters in the
         Rooney-Biegler model as indexed or scalar variables
         Default is False, which uses scalar parameter variables
     """
 
-    if index_vars:
+    if param_is_indexed:
         return RooneyBieglerExperiment(
             data=get_rooney_biegler_data(),
             theta={'asymptote': 15, 'rate_constant': 0.5},
@@ -171,6 +172,13 @@ def get_standard_args(experiment, fd_method, obj_used):
 @unittest.skipIf(not ipopt_available, "The 'ipopt' command is not available")
 @unittest.skipIf(not numpy_available, "Numpy is not available")
 @unittest.skipIf(not scipy_available, "scipy is not available")
+@unittest.skipIf(not parameterized_available, "parameterized is not available")
+# we use parameterized_class to test DoE solve in cases where the parameters
+# are defined as scalar or indexed variables using the Rooney-Biegler model
+@parameterized.parameterized_class(
+    ("param_is_indexed",),
+    [(False,), (True,),],
+)
 class TestRooneyBieglerExampleSolving(unittest.TestCase):
     @unittest.skipIf(not pandas_available, "pandas is not available")
     def test_rooney_biegler_fd_central_solve(self):
@@ -178,33 +186,26 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "pseudo_trace"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
-        ind_param_experiment = get_rooney_biegler_experiment(index_vars=True)
-
-        DoE_args = get_standard_args(experiment, fd_method, obj_used)
-        ind_param_DoE_args = get_standard_args(
-            ind_param_experiment, fd_method, obj_used
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
         )
 
+        DoE_args = get_standard_args(experiment, fd_method, obj_used)
+
         doe_obj = DesignOfExperiments(**DoE_args)
-        ind_param_doe_obj = DesignOfExperiments(**ind_param_DoE_args)
 
         doe_obj.run_doe()
-        ind_param_doe_obj.run_doe()
 
         # assert model solves
         self.assertEqual(doe_obj.results["Solver Status"], "ok")
-        self.assertEqual(ind_param_doe_obj.results["Solver Status"], "ok")
 
         # assert that Q, F, and L are the same.
         FIM, Q, L, sigma_inv = get_FIM_Q_L(doe_obj=doe_obj)
-        FIM_ind, Q_ind, L_ind, sigma_inv_ind = get_FIM_Q_L(doe_obj=ind_param_doe_obj)
 
         # Since Trace is used, no comparison for FIM and L.T @ L
 
         # Make sure FIM and Q.T @ sigma_inv @ Q are close (alternate definition of FIM)
         self.assertTrue(np.all(np.isclose(FIM, Q.T @ sigma_inv @ Q)))
-        self.assertTrue(np.all(np.isclose(FIM_ind, Q_ind.T @ sigma_inv_ind @ Q_ind)))
 
     @unittest.skipIf(not pandas_available, "pandas is not available")
     def test_rooney_biegler_fd_forward_solve(self):
@@ -219,6 +220,7 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
             data=data_point,
             theta={'asymptote': 15, 'rate_constant': 0.5},
             measure_error=0.1,
+            param_is_indexed=self.param_is_indexed,
         )
 
         DoE_args = get_standard_args(experiment, fd_method, obj_used)
@@ -249,32 +251,25 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "pseudo_trace"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
-        ind_param_experiment = get_rooney_biegler_experiment(index_vars=True)
-
-        DoE_args = get_standard_args(experiment, fd_method, obj_used)
-        ind_param_DoE_args = get_standard_args(
-            ind_param_experiment, fd_method, obj_used
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
         )
 
+        DoE_args = get_standard_args(experiment, fd_method, obj_used)
+
         doe_obj = DesignOfExperiments(**DoE_args)
-        ind_param_doe_obj = DesignOfExperiments(**ind_param_DoE_args)
 
         doe_obj.run_doe()
-        ind_param_doe_obj.run_doe()
 
         self.assertEqual(doe_obj.results["Solver Status"], "ok")
-        self.assertEqual(ind_param_doe_obj.results["Solver Status"], "ok")
 
         # assert that Q, F, and L are the same.
         FIM, Q, L, sigma_inv = get_FIM_Q_L(doe_obj=doe_obj)
-        FIM_ind, Q_ind, L_ind, sigma_inv_ind = get_FIM_Q_L(doe_obj=ind_param_doe_obj)
 
         # Since Trace is used, no comparison for FIM and L.T @ L
 
         # Make sure FIM and Q.T @ sigma_inv @ Q are close (alternate definition of FIM)
         self.assertTrue(np.all(np.isclose(FIM, Q.T @ sigma_inv @ Q)))
-        self.assertTrue(np.all(np.isclose(FIM_ind, Q_ind.T @ sigma_inv_ind @ Q_ind)))
 
     @unittest.skipIf(not pandas_available, "pandas is not available")
     def test_rooney_biegler_obj_det_solve(self):
@@ -282,13 +277,11 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "determinant"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
-        ind_param_experiment = get_rooney_biegler_experiment(index_vars=True)
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
+        )
 
         DoE_args = get_standard_args(experiment, fd_method, obj_used)
-        ind_param_DoE_args = get_standard_args(
-            ind_param_experiment, fd_method, obj_used
-        )
 
         DoE_args["scale_nominal_param_value"] = (
             False  # Vanilla determinant solve needs this
@@ -296,30 +289,19 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         DoE_args["_Cholesky_option"] = False
         DoE_args["_only_compute_fim_lower"] = False
 
-        ind_param_DoE_args["scale_nominal_param_value"] = False
-        ind_param_DoE_args["_Cholesky_option"] = False
-        ind_param_DoE_args["_only_compute_fim_lower"] = False
-
         doe_obj = DesignOfExperiments(**DoE_args)
-        ind_param_doe_obj = DesignOfExperiments(**ind_param_DoE_args)
 
         # Increase numerical performance by adding a prior
         prior_FIM = doe_obj.compute_FIM()
-        prior_FIM_ind = ind_param_doe_obj.compute_FIM()
         doe_obj.prior_FIM = prior_FIM
-        ind_param_doe_obj.prior_FIM = prior_FIM_ind
 
         doe_obj.run_doe()
-        ind_param_doe_obj.run_doe()
 
         self.assertEqual(doe_obj.results["Solver Status"], "ok")
-        self.assertEqual(ind_param_doe_obj.results["Solver Status"], "ok")
 
         expected_design = 9.999213890476453
         actual_design = doe_obj.results["Experiment Design"][0]
-        actual_design_ind = ind_param_doe_obj.results["Experiment Design"][0]
         self.assertAlmostEqual(actual_design, expected_design, places=3)
-        self.assertAlmostEqual(actual_design_ind, expected_design, places=3)
 
     @unittest.skipIf(not pandas_available, "pandas is not available")
     def test_rooney_biegler_obj_cholesky_solve(self):
@@ -327,45 +309,32 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "determinant"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
-        ind_param_experiment = get_rooney_biegler_experiment(index_vars=True)
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
+        )
 
         DoE_args = get_standard_args(experiment, fd_method, obj_used)
-        ind_param_DoE_args = get_standard_args(
-            ind_param_experiment, fd_method, obj_used
-        )
 
         # Add prior FIM for better numerical conditioning
         # This follows the pattern in rooney_biegler_doe_example.py
         doe_obj_prior = DesignOfExperiments(**DoE_args)
-        ind_doe_obj_prior = DesignOfExperiments(**ind_param_DoE_args)
         prior_FIM = doe_obj_prior.compute_FIM()
-        prior_FIM_ind = ind_doe_obj_prior.compute_FIM()
         DoE_args['prior_FIM'] = prior_FIM
-        ind_param_DoE_args['prior_FIM'] = prior_FIM_ind
 
         doe_obj = DesignOfExperiments(**DoE_args)
-        ind_param_doe_obj = DesignOfExperiments(**ind_param_DoE_args)
 
         doe_obj.run_doe()
-        ind_param_doe_obj.run_doe()
 
         self.assertEqual(doe_obj.results["Solver Status"], "ok")
-        self.assertEqual(ind_param_doe_obj.results["Solver Status"], "ok")
 
         # assert that Q, F, and L are the same.
         FIM, Q, L, sigma_inv = get_FIM_Q_L(doe_obj=doe_obj)
-        FIM_ind, Q_ind, L_ind, sigma_inv_ind = get_FIM_Q_L(doe_obj=ind_param_doe_obj)
 
         # Since Cholesky is used, there is comparison for FIM and L.T @ L
         self.assertTrue(np.all(np.isclose(FIM, L @ L.T)))
-        self.assertTrue(np.all(np.isclose(FIM_ind, L_ind @ L_ind.T)))
 
         # Note: When using prior_FIM, the relationship FIM = Q.T @ sigma_inv @ Q + prior_FIM
         self.assertTrue(np.all(np.isclose(FIM, Q.T @ sigma_inv @ Q + prior_FIM)))
-        self.assertTrue(
-            np.all(np.isclose(FIM_ind, Q_ind.T @ sigma_inv_ind @ Q_ind + prior_FIM_ind))
-        )
 
     def DISABLE_test_reactor_obj_cholesky_solve_bad_prior(self):
         # [10/2025] This test has been disabled because it frequently
@@ -408,16 +377,13 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "pseudo_trace"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
-        ind_param_experiment = get_rooney_biegler_experiment(index_vars=True)
-
-        DoE_args = get_standard_args(experiment, fd_method, obj_used)
-        ind_param_DoE_args = get_standard_args(
-            ind_param_experiment, fd_method, obj_used
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
         )
 
+        DoE_args = get_standard_args(experiment, fd_method, obj_used)
+
         doe_obj = DesignOfExperiments(**DoE_args)
-        ind_param_doe_obj = DesignOfExperiments(**ind_param_DoE_args)
 
         expected_FIM = np.array(
             [[18957.7788694, 4238.27606876], [4238.27606876, 947.52577076]]
@@ -425,13 +391,6 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
 
         self.assertTrue(
             np.all(np.isclose(doe_obj.compute_FIM(method="sequential"), expected_FIM))
-        )
-        self.assertTrue(
-            np.all(
-                np.isclose(
-                    ind_param_doe_obj.compute_FIM(method="sequential"), expected_FIM
-                )
-            )
         )
 
     # This test ensure that compute FIM runs without error using the
@@ -442,19 +401,15 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "pseudo_trace"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
-        ind_param_experiment = get_rooney_biegler_experiment(index_vars=True)
-
-        DoE_args = get_standard_args(experiment, fd_method, obj_used)
-        ind_param_DoE_args = get_standard_args(
-            ind_param_experiment, fd_method, obj_used
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
         )
 
+        DoE_args = get_standard_args(experiment, fd_method, obj_used)
+
         doe_obj = DesignOfExperiments(**DoE_args)
-        ind_param_doe_obj = DesignOfExperiments(**ind_param_DoE_args)
 
         doe_obj.compute_FIM(method="sequential")
-        ind_param_doe_obj.compute_FIM(method="sequential")
 
     # This test ensure that compute FIM runs without error using the
     # `kaug` option. kaug computes the FIM directly so no finite difference
@@ -467,16 +422,13 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         fd_method = "forward"
         obj_used = "determinant"
 
-        experiment = get_rooney_biegler_experiment()
-        ind_param_experiment = get_rooney_biegler_experiment(index_vars=True)
-
-        DoE_args = get_standard_args(experiment, fd_method, obj_used)
-        ind_param_DoE_args = get_standard_args(
-            ind_param_experiment, fd_method, obj_used
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
         )
 
+        DoE_args = get_standard_args(experiment, fd_method, obj_used)
+
         doe_obj = DesignOfExperiments(**DoE_args)
-        ind_param_doe_obj = DesignOfExperiments(**ind_param_DoE_args)
 
         expected_FIM = np.array(
             [[18957.7788694, 4238.27606876], [4238.27606876, 947.52577076]]
@@ -484,11 +436,6 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
 
         self.assertTrue(
             np.all(np.isclose(doe_obj.compute_FIM(method="kaug"), expected_FIM))
-        )
-        self.assertTrue(
-            np.all(
-                np.isclose(ind_param_doe_obj.compute_FIM(method="kaug"), expected_FIM)
-            )
         )
 
     # This test ensure that compute FIM runs without error using the
@@ -499,19 +446,15 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "pseudo_trace"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
-        ind_param_experiment = get_rooney_biegler_experiment(index_vars=True)
-
-        DoE_args = get_standard_args(experiment, fd_method, obj_used)
-        ind_param_DoE_args = get_standard_args(
-            ind_param_experiment, fd_method, obj_used
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
         )
 
+        DoE_args = get_standard_args(experiment, fd_method, obj_used)
+
         doe_obj = DesignOfExperiments(**DoE_args)
-        ind_param_doe_obj = DesignOfExperiments(**ind_param_DoE_args)
 
         doe_obj.compute_FIM(method="sequential")
-        ind_param_doe_obj.compute_FIM(method="sequential")
 
     @unittest.skipIf(not pandas_available, "pandas is not available")
     def test_reactor_grid_search(self):

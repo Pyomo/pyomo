@@ -89,7 +89,11 @@ logger = logging.getLogger(__name__)
 def SSE(model):
     """
     Returns an expression that is used to compute the sum of squared errors
-    ('SSE') objective, assuming Gaussian i.i.d. errors
+    ('SSE') objective, assuming Gaussian i.i.d. errors (i.e., the measurements 
+    are assumed to have equal variance, for example, when they are collected 
+    using the same equipment)
+    For measurement errors with non-constant variance (or standard deviation), 
+    the 'SSE_weighted' objective should be used
 
     Parameters
     ----------
@@ -1753,7 +1757,7 @@ class Estimator:
                         # the 2 in the formula comes from using 1/2 in the SSE function
                         measurement_var = (
                             2 * self.obj_value / (n - l)
-                        )  # estimate of the measurement error variance
+                        )  # estimate of the constant measurement error variance
                         cov = measurement_var * self.inv_red_hes  # covariance matrix
                         cov = pd.DataFrame(
                             cov,
@@ -1762,7 +1766,7 @@ class Estimator:
                         )
                     else:
                         # SSE includes a 1/2
-                        # the variance of the measurement error will include a 2
+                        # the constant variance of the measurement errors will include a 2
                         measurement_var = (2 * sse) / (
                             n - l
                         )  # estimate of the measurement error variance
@@ -1785,6 +1789,8 @@ class Estimator:
                         # variance must be scaled by the probability constant that
                         # was applied to the objective function when computing
                         # the inverse of the reduced hessian.
+                        # the first value of the measurement errors is used because the
+                        # 'SSE' objective is applied to constant measurement-error systems
                         cov = (
                             meas_error[0] ** 2 / self.obj_probability_constant
                         ) * self.inv_red_hes
