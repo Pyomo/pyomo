@@ -375,6 +375,52 @@ class Port(IndexedComponent):
 
         timer.report()
 
+    def connect_to(self, port, block=None, arc_name=None):
+        """Method for connecting current port to another port via an Arc
+        Args:
+            port: Port
+                The destination port to connect to
+            block: Block, optional
+                The block on which to construct the Arc. If None, 
+                the Arc will be constructed on the port parent block
+            arc_name: str, optional
+                The name of the Arc to create. If None, the name 
+                will be generated as 
+                "<current_port_name>_to_<dest_port_name>"
+        Returns:
+            created arc
+        """
+        # NOTE import Arc here to avoid circular import issues,
+        # this is the only place in the Port class where Arc is needed
+        from pyomo.network.arc import Arc
+
+        if block is None:
+            block = self.parent_block()
+            if block is None:
+                raise ValueError(
+                    "Cannot connect Port '%s' to Port '%s' because '%s' port "
+                    "does not have a parent block. Please specify a block to "
+                    "construct the Arc on." % (self.name, port.name, self.name)
+                )
+
+        if arc_name is None:
+            arc_name = unique_component_name(
+                block,
+                f"{self.parent_component().local_name}_to_"
+                f"{port.parent_component().local_name}",
+            )
+
+        block.add_component(arc_name, Arc(source=self, destination=port))
+        # verify its created as add_component can fail silently when arc name
+        # is not a valid python name (e.g arc_name='my-arc')
+        created_arc = block.find_component(arc_name)
+        if created_arc is None:
+            raise RuntimeError(
+                f"Failed to create Arc '{arc_name}' connecting Port "
+                f"'{self.name}' to Port '{port.name}'."
+            )
+        return created_arc
+
     def _initialize_members(self, initSet):
         for idx in initSet:
             tmp = self[idx]
