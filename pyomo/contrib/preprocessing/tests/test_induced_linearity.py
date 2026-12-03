@@ -22,11 +22,15 @@ from pyomo.environ import (
     Constraint,
     ConstraintList,
     Integers,
+    Objective,
     RangeSet,
     SolverFactory,
     TransformationFactory,
     Var,
+    assert_optimal_termination,
     exp,
+    maximize,
+    value,
 )
 from pyomo.gdp import Disjunct, Disjunction
 from pyomo.repn import generate_standard_repn
@@ -129,6 +133,23 @@ class TestInducedLinearity(unittest.TestCase):
             ComponentSet(select_one_repn.linear_vars),
             ComponentSet(xfrmed_blk.x_active[i] for i in xfrmed_blk.valid_values),
         )
+
+    @unittest.skipIf(not glpk_available, 'GLPK not available')
+    def test_selected_value_matches_discrete_variable(self):
+        m = ConcreteModel()
+        m.on = Var(domain=Binary)
+        m.x = Var(bounds=(0, 2))
+        m.y = Var(bounds=(0, 1))
+        m.discreteness = Constraint(expr=m.x == 2 * m.on)
+        m.product_limit = Constraint(expr=m.x * m.y <= 1)
+        m.objective = Objective(expr=m.x + m.y, sense=maximize)
+
+        TransformationFactory('contrib.induced_linearity').apply_to(m)
+        results = SolverFactory('glpk').solve(m)
+        assert_optimal_termination(results)
+
+        self.assertAlmostEqual(value(m.objective), 2.5)
+        self.assertAlmostEqual(value(m.x * m.y), 1.0)
 
     @unittest.skipIf(not glpk_available, 'GLPK not available')
     def test_bilinear_in_disjuncts(self):
