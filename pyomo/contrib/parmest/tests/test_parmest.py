@@ -12,7 +12,6 @@ import os
 import subprocess
 from itertools import product
 from pyomo.common.unittest import pytest
-from parameterized import parameterized, parameterized_class
 import pyomo.common.unittest as unittest
 import pyomo.contrib.parmest.parmest as parmest
 import pyomo.contrib.parmest.graphics as graphics
@@ -20,7 +19,15 @@ import pyomo.contrib.parmest as parmestbase
 import pyomo.environ as pyo
 import pyomo.dae as dae
 
-from pyomo.common.dependencies import numpy as np, pandas as pd, scipy, matplotlib
+from pyomo.common.dependencies import (
+    numpy as np,
+    pandas as pd,
+    scipy,
+    matplotlib,
+    attempt_import,
+)
+
+parameterized, parameterized_available = attempt_import('parameterized')
 from pyomo.common.fileutils import this_file_dir
 from pyomo.contrib.parmest.experiment import Experiment
 from pyomo.contrib.pynumero.asl import AmplInterface
@@ -43,11 +50,12 @@ _RANDOM_SEED_FOR_TESTING = 524
     "Cannot test parmest: required dependencies are missing",
 )
 @unittest.skipIf(not ipopt_available, "The 'ipopt' command is not available")
+@unittest.skipIf(not parameterized_available, "parameterized is not available")
 
 # we use parameterized_class to test the two objective functions
 # over the two cases of the measurement error. Included a third objective function
 # to test the error message when an incorrect objective function is supplied
-@parameterized_class(
+@parameterized.parameterized_class(
     ("measurement_std", "objective_function"),
     [
         (None, "SSE"),
@@ -147,10 +155,7 @@ class TestParmestCovEst(unittest.TestCase):
         ][0]
 
         if measurement_error is None and obj_function == "SSE":
-            if (
-                cov_method == "finite_difference"
-                or cov_method == "automatic_differentiation_kaug"
-            ):
+            if cov_method in ("finite_difference", "automatic_differentiation_kaug"):
                 self.assertAlmostEqual(
                     cov.iloc[asymptote_index, asymptote_index], 6.229612, places=2
                 )  # 6.22864 from paper
@@ -181,10 +186,7 @@ class TestParmestCovEst(unittest.TestCase):
                     places=2,
                 )  # 0.04124 from paper
         elif measurement_error is not None and obj_function in ("SSE", "SSE_weighted"):
-            if (
-                cov_method == "finite_difference"
-                or cov_method == "automatic_differentiation_kaug"
-            ):
+            if cov_method in ("finite_difference", "automatic_differentiation_kaug"):
                 self.assertAlmostEqual(
                     cov.iloc[asymptote_index, asymptote_index], 0.009588, places=4
                 )
@@ -218,7 +220,7 @@ class TestParmestCovEst(unittest.TestCase):
     # test the covariance calculation of the three supported methods
     # added a 'unsupported_method' to test the error message when the method supplied
     # is not supported
-    @parameterized.expand(
+    @parameterized.parameterized.expand(
         [
             ("finite_difference"),
             ("automatic_differentiation_kaug"),
@@ -745,111 +747,16 @@ class TestModelVariants(unittest.TestCase):
                 RooneyBieglerExperimentIndexedParams(self.data.loc[i, :])
             )
 
-        def rooney_biegler_vars(data):
-            model = pyo.ConcreteModel()
-
-            model.asymptote = pyo.Var(initialize=15)
-            model.rate_constant = pyo.Var(initialize=0.5)
-            model.asymptote.fixed = True  # parmest will unfix theta variables
-            model.rate_constant.fixed = True
-
-            # Add the experiment inputs
-            model.h = pyo.Var(initialize=data["hour"].iloc[0], bounds=(0, 10))
-
-            # Fix the experiment inputs
-            model.h.fix()
-
-            # Add experiment outputs
-            model.y = pyo.Var(initialize=data['y'].iloc[0], within=pyo.PositiveReals)
-
-            # Define the model equations
-            def response_rule(m):
-                return m.y == m.asymptote * (1 - pyo.exp(-m.rate_constant * m.h))
-
-            model.response_con = pyo.Constraint(rule=response_rule)
-
-            return model
-
-        class RooneyBieglerExperimentVars(RooneyBieglerExperiment):
-
-            def create_model(self):
-                data_df = self.data.to_frame().transpose()
-                self.model = rooney_biegler_vars(data_df)
-
-            def label_model(self):
-
-                m = self.model
-
-                m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.experiment_outputs.update([(m.y, self.data["y"])])
-
-                m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.unknown_parameters.update(
-                    (k, pyo.ComponentUID(k)) for k in [m.asymptote, m.rate_constant]
-                )
-                m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.measurement_error.update([(m.y, None)])
-
         rooney_biegler_vars_exp_list = []
         for i in range(self.data.shape[0]):
             rooney_biegler_vars_exp_list.append(
-                RooneyBieglerExperimentVars(self.data.loc[i, :])
+                RooneyBieglerExperiment(self.data.loc[i, :])
             )
 
-        def rooney_biegler_indexed_vars(data):
-            model = pyo.ConcreteModel()
-
-            model.var_names = pyo.Set(initialize=["asymptote", "rate_constant"])
-            model.theta = pyo.Var(
-                model.var_names, initialize={"asymptote": 15, "rate_constant": 0.5}
-            )
-            model.theta["asymptote"].fixed = (
-                True  # parmest will unfix theta variables, even when they are indexed
-            )
-            model.theta["rate_constant"].fixed = True
-
-            # Add the experiment inputs
-            model.h = pyo.Var(initialize=data["hour"].iloc[0], bounds=(0, 10))
-
-            # Fix the experiment inputs
-            model.h.fix()
-
-            # Add experiment outputs
-            model.y = pyo.Var(initialize=data['y'].iloc[0], within=pyo.PositiveReals)
-
-            # Define the model equations
-            def response_rule(m):
-                return m.y == m.theta["asymptote"] * (
-                    1 - pyo.exp(-m.theta["rate_constant"] * m.h)
-                )
-
-            model.response_con = pyo.Constraint(rule=response_rule)
-
-            return model
-
-        class RooneyBieglerExperimentIndexedVars(RooneyBieglerExperiment):
-
-            def create_model(self):
-                data_df = self.data.to_frame().transpose()
-                self.model = rooney_biegler_indexed_vars(data_df)
-
-            def label_model(self):
-
-                m = self.model
-
-                m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.experiment_outputs.update([(m.y, self.data["y"])])
-
-                m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.unknown_parameters.update((k, pyo.ComponentUID(k)) for k in [m.theta])
-
-                m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
-                m.measurement_error.update([(m.y, None)])
-
-        rooney_biegler_indexed_vars_exp_list = []
+        self.rooney_biegler_indexed_vars_exp_list = []
         for i in range(self.data.shape[0]):
-            rooney_biegler_indexed_vars_exp_list.append(
-                RooneyBieglerExperimentIndexedVars(self.data.loc[i, :])
+            self.rooney_biegler_indexed_vars_exp_list.append(
+                RooneyBieglerExperiment(self.data.loc[i, :], param_is_indexed=True)
             )
 
         self.objective_function = 'SSE'
@@ -876,24 +783,24 @@ class TestModelVariants(unittest.TestCase):
                 "theta_vals": theta_vals,
             },
             "vars_index": {
-                "exp_list": rooney_biegler_indexed_vars_exp_list,
+                "exp_list": self.rooney_biegler_indexed_vars_exp_list,
                 "theta_names": ["theta"],
                 "theta_vals": theta_vals_index,
             },
             "vars_quoted_index": {
-                "exp_list": rooney_biegler_indexed_vars_exp_list,
+                "exp_list": self.rooney_biegler_indexed_vars_exp_list,
                 "theta_names": ["theta['asymptote']", "theta['rate_constant']"],
                 "theta_vals": theta_vals_index,
             },
             "vars_str_index": {
-                "exp_list": rooney_biegler_indexed_vars_exp_list,
+                "exp_list": self.rooney_biegler_indexed_vars_exp_list,
                 "theta_names": ["theta[asymptote]", "theta[rate_constant]"],
                 "theta_vals": theta_vals_index,
             },
         }
 
     @unittest.skipIf(not pynumero_ASL_available, "pynumero_ASL is not available")
-    def check_rooney_biegler_results(self, objval, cov):
+    def check_rooney_biegler_results(self, objval, cov, cov_method="reduced_hessian"):
 
         # get indices in covariance matrix
         cov_cols = cov.columns.to_list()
@@ -904,18 +811,33 @@ class TestModelVariants(unittest.TestCase):
 
         # SSE includes a 1/2: half the sum of squared residuals, 4.3317112
         self.assertAlmostEqual(objval, 2.1658556, places=2)
-        self.assertAlmostEqual(
-            cov.iloc[asymptote_index, asymptote_index], 6.155892, places=2
-        )  # 6.22864 from paper
-        self.assertAlmostEqual(
-            cov.iloc[asymptote_index, rate_constant_index], -0.425232, places=2
-        )  # -0.4322 from paper
-        self.assertAlmostEqual(
-            cov.iloc[rate_constant_index, asymptote_index], -0.425232, places=2
-        )  # -0.4322 from paper
-        self.assertAlmostEqual(
-            cov.iloc[rate_constant_index, rate_constant_index], 0.040571, places=2
-        )  # 0.04124 from paper
+
+        if cov_method in ("finite_difference", "automatic_differentiation_kaug"):
+            self.assertAlmostEqual(
+                cov.iloc[asymptote_index, asymptote_index], 6.229612, places=2
+            )  # 6.22864 from paper
+            self.assertAlmostEqual(
+                cov.iloc[asymptote_index, rate_constant_index], -0.432265, places=2
+            )  # -0.4322 from paper
+            self.assertAlmostEqual(
+                cov.iloc[rate_constant_index, asymptote_index], -0.432265, places=2
+            )  # -0.4322 from paper
+            self.assertAlmostEqual(
+                cov.iloc[rate_constant_index, rate_constant_index], 0.041242, places=2
+            )  # 0.04124 from paper
+        else:
+            self.assertAlmostEqual(
+                cov.iloc[asymptote_index, asymptote_index], 6.155892, places=2
+            )  # 6.22864 from paper
+            self.assertAlmostEqual(
+                cov.iloc[asymptote_index, rate_constant_index], -0.425232, places=2
+            )  # -0.4322 from paper
+            self.assertAlmostEqual(
+                cov.iloc[rate_constant_index, asymptote_index], -0.425232, places=2
+            )  # -0.4322 from paper
+            self.assertAlmostEqual(
+                cov.iloc[rate_constant_index, rate_constant_index], 0.040571, places=2
+            )  # 0.04124 from paper
 
     @unittest.skipUnless(pynumero_ASL_available, 'pynumero_ASL is not available')
     def test_parmest_basics(self):
@@ -990,6 +912,32 @@ class TestModelVariants(unittest.TestCase):
             cov = pest.cov_est(method="reduced_hessian")
             self.check_rooney_biegler_results(objval, cov)
 
+    @unittest.skipUnless(pynumero_ASL_available, 'pynumero_ASL is not available')
+    def test_parmest_indexed_vars_finite_difference_cov(self):
+
+        pest = parmest.Estimator(
+            self.rooney_biegler_indexed_vars_exp_list,
+            obj_function=self.objective_function,
+        )
+
+        obj_val, theta_vals = pest.theta_est()
+        cov_method = "finite_difference"
+        cov = pest.cov_est(method=cov_method)
+        self.check_rooney_biegler_results(obj_val, cov, cov_method)
+
+    @unittest.skipUnless(pynumero_ASL_available, 'pynumero_ASL is not available')
+    def test_parmest_indexed_vars_auto_differentiation_cov(self):
+
+        pest = parmest.Estimator(
+            self.rooney_biegler_indexed_vars_exp_list,
+            obj_function=self.objective_function,
+        )
+
+        objval, thetavals = pest.theta_est()
+        cov_method = "automatic_differentiation_kaug"
+        cov = pest.cov_est(method=cov_method)
+        self.check_rooney_biegler_results(objval, cov, cov_method)
+
 
 @unittest.skipIf(
     not parmest.parmest_available,
@@ -1039,6 +987,54 @@ class TestReactorDesign(unittest.TestCase):
             exp_list, obj_function="SSE", solver_options=solver_options
         )
 
+        # create an inherited class to test the results when a
+        # full measurement-error covariance matrix is used
+        class ReactorFullErrorCov(ReactorDesignExperiment):
+            def label_model(self):
+                m = self.model
+
+                m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.experiment_outputs.update(
+                    [
+                        (m.ca, self.data_i['ca']),
+                        (m.cb, self.data_i['cb']),
+                        (m.cc, self.data_i['cc']),
+                        (m.cd, self.data_i['cd']),
+                    ]
+                )
+
+                m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.unknown_parameters.update(
+                    (k, pyo.ComponentUID(k)) for k in [m.k1, m.k2, m.k3]
+                )
+
+                m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.measurement_error.update(
+                    [(m.ca, 1), (m.cb, 0.1), (m.cc, 0.1), (m.cd, 0.1)]
+                )
+                m.measurement_error.update(
+                    [
+                        ((m.ca, m.cb), 0),
+                        ((m.ca, m.cc), 0),
+                        ((m.ca, m.cd), 0),
+                        ((m.cb, m.cc), 0),
+                        ((m.cb, m.cd), 0),
+                        ((m.cc, m.cd), 0),
+                    ]
+                )
+
+                return m
+
+        exp_list_full_error = []
+        for i in range(data.shape[0]):
+            exp_list_full_error.append(ReactorFullErrorCov(data, i))
+
+        self.pest_full_error = parmest.Estimator(
+            exp_list_full_error,
+            obj_function="SSE_weighted",
+            solver_options=solver_options,
+        )
+
     def test_theta_est(self):
         # used in data reconciliation
         objval, thetavals = self.pest.theta_est()
@@ -1046,6 +1042,12 @@ class TestReactorDesign(unittest.TestCase):
         self.assertAlmostEqual(thetavals["k1"], 5.0 / 6.0, places=4)
         self.assertAlmostEqual(thetavals["k2"], 5.0 / 3.0, places=4)
         self.assertAlmostEqual(thetavals["k3"], 1.0 / 6000.0, places=7)
+
+        objval2, thetavals2 = self.pest_full_error.theta_est()
+
+        self.assertAlmostEqual(thetavals2["k1"], 5.0 / 6.0, places=4)
+        self.assertAlmostEqual(thetavals2["k2"], 5.0 / 3.0, places=4)
+        self.assertAlmostEqual(thetavals2["k3"], 1.0 / 6000.0, places=7)
 
     def test_return_values(self):
         objval, thetavals, data_rec = self.pest.theta_est(
@@ -1258,7 +1260,7 @@ class TestReactorDesign_DAE(unittest.TestCase):
 
         # create an instance of the ReactorDesignExperimentDAE class
         # without the "unknown_parameters" attribute
-        class ReactorDesignExperimentException(ReactorDesignExperimentDAE):
+        class ReactorDesignParameterException(ReactorDesignExperimentDAE):
             def label_model(self):
 
                 m = self.model
@@ -1280,11 +1282,118 @@ class TestReactorDesign_DAE(unittest.TestCase):
                 )
 
         # create an experiment list without the "unknown_parameters" attribute
-        exp_list_df_no_params = [ReactorDesignExperimentException(data_df)]
-        exp_list_dict_no_params = [ReactorDesignExperimentException(data_dict)]
+        self.exp_list_df_no_params = [ReactorDesignParameterException(data_df)]
+        self.exp_list_dict_no_params = [ReactorDesignParameterException(data_dict)]
 
-        self.exp_list_df_no_params = exp_list_df_no_params
-        self.exp_list_dict_no_params = exp_list_dict_no_params
+        # create instances of the ReactorDesignExperimentDAE class
+        # with incorrect definition of the measurement-error covariance
+        class ReactorErrorCovarianceException1(ReactorDesignExperimentDAE):
+            def label_model(self):
+
+                m = self.model
+
+                if isinstance(self.data, pd.DataFrame):
+                    meas_time_points = self.data.index
+                else:
+                    meas_time_points = list(self.data["ca"].keys())
+
+                m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.experiment_outputs.update(
+                    (m.ca[t], self.data["ca"][t]) for t in meas_time_points
+                )
+                m.experiment_outputs.update(
+                    (m.cb[t], self.data["cb"][t]) for t in meas_time_points
+                )
+                m.experiment_outputs.update(
+                    (m.cc[t], self.data["cc"][t]) for t in meas_time_points
+                )
+
+                m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.unknown_parameters.update(
+                    (k, pyo.ComponentUID(k)) for k in [m.k1, m.k2]
+                )
+
+                m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.measurement_error.update((m.ca[t], 0.01) for t in meas_time_points)
+                m.measurement_error.update((m.cb[t], 0.01) for t in meas_time_points)
+                m.measurement_error.update((m.cc[t], 0.01) for t in meas_time_points)
+                m.measurement_error.update(
+                    ([m.ca[t], m.cb[t]], 0.1) for t in meas_time_points
+                )
+
+        class ReactorErrorCovarianceException2(ReactorDesignExperimentDAE):
+            def label_model(self):
+
+                m = self.model
+
+                if isinstance(self.data, pd.DataFrame):
+                    meas_time_points = self.data.index
+                else:
+                    meas_time_points = list(self.data["ca"].keys())
+
+                m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.experiment_outputs.update(
+                    (m.ca[t], self.data["ca"][t]) for t in meas_time_points
+                )
+                m.experiment_outputs.update(
+                    (m.cb[t], self.data["cb"][t]) for t in meas_time_points
+                )
+                m.experiment_outputs.update(
+                    (m.cc[t], self.data["cc"][t]) for t in meas_time_points
+                )
+
+                m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.unknown_parameters.update(
+                    (k, pyo.ComponentUID(k)) for k in [m.k1, m.k2]
+                )
+
+                m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.measurement_error.update((m.ca[t], 0.01) for t in meas_time_points)
+                m.measurement_error.update((m.cb[t], 0.01) for t in meas_time_points)
+                m.measurement_error.update((m.cc[t], 0.01) for t in meas_time_points)
+                m.measurement_error.update(
+                    ((m.ca[t], m.k1), 0.1) for t in meas_time_points
+                )
+
+        class ReactorIncompleteErrorException(ReactorDesignExperimentDAE):
+            def label_model(self):
+
+                m = self.model
+
+                if isinstance(self.data, pd.DataFrame):
+                    meas_time_points = self.data.index
+                else:
+                    meas_time_points = list(self.data["ca"].keys())
+
+                m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.experiment_outputs.update(
+                    (m.ca[t], self.data["ca"][t]) for t in meas_time_points
+                )
+                m.experiment_outputs.update(
+                    (m.cb[t], self.data["cb"][t]) for t in meas_time_points
+                )
+                m.experiment_outputs.update(
+                    (m.cc[t], self.data["cc"][t]) for t in meas_time_points
+                )
+
+                m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.unknown_parameters.update(
+                    (k, pyo.ComponentUID(k)) for k in [m.k1, m.k2]
+                )
+
+                m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.measurement_error.update((m.ca[t], 0.01) for t in meas_time_points)
+                m.measurement_error.update((m.cb[t], 0.01) for t in meas_time_points)
+
+        # create an experiment list with the incorrect definition of the
+        # measurement-error covariance
+        self.exp_list_df_incorrect_err_cov1 = [
+            ReactorErrorCovarianceException1(data_df)
+        ]
+        self.exp_list_df_incorrect_err_cov2 = [
+            ReactorErrorCovarianceException2(data_df)
+        ]
+        self.exp_list_df_incomplete_err = [ReactorIncompleteErrorException(data_df)]
 
     def test_unknown_parameters_exception(self):
         """
@@ -1300,6 +1409,61 @@ class TestReactorDesign_DAE(unittest.TestCase):
             parmest.Estimator(self.exp_list_dict_no_params, obj_function="SSE")
 
         self.assertIn("unknown_parameters", str(context.exception))
+
+    def test_incorrect_error_covariance_exception(self):
+        """
+        Test the exception raised by parmest when the measurement-error
+        covariance is defined incorrectly
+        """
+        pest1 = parmest.Estimator(
+            self.exp_list_df_incorrect_err_cov1, obj_function="SSE"
+        )
+
+        obj1, theta1 = pest1.theta_est()
+        with pytest.raises(
+            TypeError,
+            match=r"Expected a tuple of two measured variables when specifying a "
+            r"measurement-error covariance, e\.g\., "
+            r"measurement_error\[\(y1, y2\)\] = covariance\.",
+        ):
+            pest1.cov_est()
+
+        pest2 = parmest.Estimator(
+            self.exp_list_df_incorrect_err_cov2, obj_function="SSE"
+        )
+
+        obj2, theta2 = pest2.theta_est()
+        with pytest.raises(
+            ValueError,
+            match=r"Measurement-error covariance must be defined only between "
+            r"experiment output variables\.",
+        ):
+            pest2.cov_est()
+
+        pest3 = parmest.Estimator(self.exp_list_df_incomplete_err, obj_function="SSE")
+
+        obj3, theta3 = pest3.theta_est()
+        with pytest.raises(
+            KeyError,
+            match='One or more experiment outputs are not defined in the '
+            '"measurement_error" attribute. All the variables defined '
+            'in "experiment_outputs" must be defined as keys in '
+            '"measurement_error".',
+        ):
+            pest3.cov_est()
+
+        pest4 = parmest.Estimator(
+            self.exp_list_df_incomplete_err, obj_function="SSE_weighted"
+        )
+
+        with pytest.raises(
+            KeyError,
+            match='One or more experiment outputs are not defined in the '
+            '"measurement_error" attribute. All the variables defined '
+            'in "experiment_outputs" must be defined as keys in '
+            '"measurement_error".',
+        ):
+            obj4, theta4 = pest4.theta_est()
 
     def test_dataformats(self):
         obj1, theta1 = self.pest_df.theta_est()
