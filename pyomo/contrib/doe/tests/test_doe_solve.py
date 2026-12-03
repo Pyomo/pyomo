@@ -81,7 +81,7 @@ def get_rooney_biegler_experiment(param_is_indexed=False):
 
     Parameters
     ----------
-    param_is_indexed : Bool,
+    param_is_indexed : Bool, optional
         Specifies whether to define the parameters in the
         Rooney-Biegler model as indexed or scalar variables
         Default is False, which uses scalar parameter variables
