@@ -21,6 +21,14 @@ from pyomo.environ import (
     acos,
     atan,
     sqrt,
+    sinh,
+    cosh,
+    tanh,
+    asinh,
+    acosh,
+    atanh,
+    ceil,
+    floor,
     inequality,
     Expr_if,
     Any,
@@ -200,6 +208,20 @@ class TestExpressionBoundsWalker(unittest.TestCase):
         lb, ub = visitor.walk_expression(abs(m.x))
         self.assertEqual(lb, 0)
         self.assertEqual(ub, 4)
+
+    def test_unsupported_unary_function_bounds(self):
+        m = self.make_model()
+        visitor = ExpressionBoundsVisitor()
+        for func in (sinh, cosh, tanh, asinh, acosh, atanh, ceil, floor):
+            expr = func(m.x)
+            with LoggingIntercept() as LOG:
+                self.assertEqual(visitor.walk_expression(expr), (-inf, inf))
+            self.assertEqual(
+                LOG.getvalue(),
+                f"Unsupported unary function '{expr.getname()}' found while "
+                "walking expression tree; returning (-inf, inf) for the "
+                "expression bounds.\n",
+            )
 
     def test_leaf_bounds_cached(self):
         m = self.make_model()
