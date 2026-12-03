@@ -216,8 +216,18 @@ def _handle_AbsExpression(visitor, node, arg):
     return interval_abs(*arg)
 
 
+def _handle_unsupported_unary_function(visitor, node, arg):
+    logger.warning(
+        f"Unsupported unary function '{node.getname()}' found while walking "
+        "expression tree; returning (-inf, inf) for the expression bounds."
+    )
+    return -inf, inf
+
+
 def _handle_UnaryFunctionExpression(visitor, node, arg):
-    return _unary_function_dispatcher[node.getname()](visitor, node, arg)
+    return _unary_function_dispatcher.get(
+        node.getname(), _handle_unsupported_unary_function
+    )(visitor, node, arg)
 
 
 def _handle_named_expression(visitor, node, arg):
