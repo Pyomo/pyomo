@@ -87,19 +87,12 @@ def get_rooney_biegler_experiment(param_is_indexed=False):
         Default is False, which uses scalar parameter variables
     """
 
-    if param_is_indexed:
-        return RooneyBieglerExperiment(
-            data=get_rooney_biegler_data(),
-            theta={'asymptote': 15, 'rate_constant': 0.5},
-            measure_error=0.1,
-            param_is_indexed=True,
-        )
-    else:
-        return RooneyBieglerExperiment(
-            data=get_rooney_biegler_data(),
-            theta={'asymptote': 15, 'rate_constant': 0.5},
-            measure_error=0.1,
-        )
+    return RooneyBieglerExperiment(
+        data=get_rooney_biegler_data(),
+        theta={'asymptote': 15, 'rate_constant': 0.5},
+        measure_error=0.1,
+        param_is_indexed=param_is_indexed,
+    )
 
 
 def get_FIM_Q_L(doe_obj=None):
