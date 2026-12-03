@@ -587,13 +587,11 @@ class TestPort(unittest.TestCase):
 
         self.assertIs(m.block_a.p1.x, m.block_a.x)
         self.assertIs(m.block_b.p2.y, m.block_b.y)
-        self.assertIsNotNone(m.block_a.find_component('block_a_p1_to_block_b_p2'))
-        self.assertIsNotNone(m.block_b.find_component('block_a_p1_to_block_b_p2'))
+        self.assertIsNotNone(m.block_a.find_component('p1_to_p2'))
+        self.assertIsNotNone(m.block_b.find_component('p1_to_p2'))
 
-        self.assertIs(created_arc, m.block_a.find_component('block_a_p1_to_block_b_p2'))
-        self.assertIs(
-            created_arc_2, m.block_b.find_component('block_a_p1_to_block_b_p2')
-        )
+        self.assertIs(created_arc, m.block_a.find_component('p1_to_p2'))
+        self.assertIs(created_arc_2, m.block_b.find_component('p1_to_p2'))
         # verify these are different objects
         self.assertIsNot(created_arc, created_arc_2)
 
@@ -610,10 +608,8 @@ class TestPort(unittest.TestCase):
 
         self.assertIs(m.block[1].p1.x, m.block[1].x)
         self.assertIs(m.block[2].p2.y, m.block[2].y)
-        self.assertIsNotNone(m.block[1].find_component('block_1_p1_to_block_2_p2'))
-        self.assertIs(
-            created_arc, m.block[1].find_component('block_1_p1_to_block_2_p2')
-        )
+        self.assertIsNotNone(m.block[1].find_component('p1_to_p2'))
+        self.assertIs(created_arc, m.block[1].find_component('p1_to_p2'))
 
 
 if __name__ == "__main__":
