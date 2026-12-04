@@ -11,6 +11,8 @@
 Containers for PyROS subproblem solve results.
 """
 
+from enum import Enum
+
 from pyomo.contrib.pyros.util import pyrosTerminationCondition as ptc
 
 
@@ -87,7 +89,12 @@ class ROSolveResults:
         return "\n".join(lines)
 
 
-class MasterTerminationCondition:
+class MasterTerminationCondition(Enum):
+    """
+    Indicator for the outcome of solving the master problem
+    of a single PyROS iteration.
+    """
+
     GLOBALLY_OPTIMAL = "globally_optimal"
     LOCALLY_OPTIMAL = "locally_optimal"
     GLOBALLY_INFEASIBLE = "globally_infeasible"
@@ -98,7 +105,8 @@ class MasterTerminationCondition:
 
 class MasterResults:
     """
-    Result of solving the master problem in a single PyROS iteration.
+    Summary of the overall outcome of solving
+    the master problem in a single PyROS iteration.
 
     Attributes
     ----------

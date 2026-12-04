@@ -511,7 +511,7 @@ class pyrosTerminationCondition(Enum):
     robust_locally_optimal = "robust_locally_optimal"
     """Converged to a robust locally optimal solution."""
 
-    robust_infeasible = "robust_infesible"
+    robust_infeasible = "robust_infeasible"
     """Problem was proven to be robust infeasible."""
 
     robust_locally_infeasible = "robust_locally_infeasible"
