@@ -33,6 +33,7 @@ from pyomo.contrib.pyros.master_problem_methods import (
     MasterProblemData,
     higher_order_decision_rule_efficiency,
 )
+from pyomo.contrib.pyros.solve_data import MasterTerminationCondition
 from pyomo.contrib.pyros.util import (
     ModelData,
     preprocess_model_data,
@@ -41,7 +42,6 @@ from pyomo.contrib.pyros.util import (
     time_code,
     TimingData,
     VariablePartitioning,
-    pyrosTerminationCondition,
 )
 
 if not (numpy_available and scipy_available):
@@ -571,17 +571,13 @@ class TestSolveMaster(unittest.TestCase):
         master_data = MasterProblemData(model_data)
         with time_code(master_data.timing, "main", is_main_timer=True):
             master_soln = master_data.solve_master()
-            self.assertEqual(len(master_soln.master_results_list), 1)
-            self.assertIsNone(master_soln.feasibility_problem_results)
-            self.assertIsNone(master_soln.pyros_termination_condition)
+            self.assertIsNone(master_soln.feasibility_problem_success)
             self.assertIs(master_soln.master_model, master_data.master_model)
+            self.assertFalse(master_soln.backup_solver_used)
             self.assertEqual(
-                master_soln.master_results_list[0].solver.termination_condition,
-                TerminationCondition.optimal,
-                msg=(
-                    "Could not solve simple master problem with solve_master "
-                    "function."
-                ),
+                master_soln.termination_condition,
+                # baron returns 'optimal' and is used as local solver
+                MasterTerminationCondition.LOCALLY_OPTIMAL,
             )
 
     @unittest.skipUnless(baron_available, "Global NLP solver is not available")
@@ -607,20 +603,10 @@ class TestSolveMaster(unittest.TestCase):
         with time_code(master_data.timing, "main", is_main_timer=True):
             time.sleep(1)
             master_soln = master_data.solve_master()
-            self.assertIsNone(master_soln.feasibility_problem_results)
+            self.assertIsNone(master_soln.feasibility_problem_success)
             self.assertEqual(master_soln.master_model, master_data.master_model)
-            self.assertEqual(len(master_soln.master_results_list), 1)
             self.assertEqual(
-                master_soln.master_results_list[0].solver.termination_condition,
-                TerminationCondition.optimal,
-                msg=(
-                    "Could not solve simple master problem with solve_master "
-                    "function."
-                ),
-            )
-            self.assertEqual(
-                master_soln.pyros_termination_condition,
-                pyrosTerminationCondition.time_out,
+                master_soln.termination_condition, MasterTerminationCondition.TIME_OUT
             )
 
     @unittest.skipUnless(baron_available, "Global NLP solver is not available")
@@ -654,12 +640,10 @@ class TestSolveMaster(unittest.TestCase):
         with time_code(master_data.timing, "main", is_main_timer=True):
             time.sleep(1)
             master_soln = master_data.solve_master()
-            self.assertIsNotNone(master_soln.feasibility_problem_results)
-            self.assertFalse(master_soln.master_results_list)
+            self.assertIsNotNone(master_soln.feasibility_problem_success)
             self.assertIs(master_soln.master_model, master_data.master_model)
             self.assertEqual(
-                master_soln.pyros_termination_condition,
-                pyrosTerminationCondition.time_out,
+                master_soln.termination_condition, MasterTerminationCondition.TIME_OUT
             )
 
 
@@ -698,8 +682,9 @@ class TestPolishDRVars(unittest.TestCase):
         with time_code(master_data.timing, "main", is_main_timer=True):
             master_soln = master_data.solve_master()
             self.assertEqual(
-                master_soln.master_results_list[0].solver.termination_condition,
-                TerminationCondition.optimal,
+                master_soln.termination_condition,
+                # baron returns 'optimal' and is used as local solver
+                MasterTerminationCondition.LOCALLY_OPTIMAL,
             )
 
             results, success = master_data.solve_dr_polishing()

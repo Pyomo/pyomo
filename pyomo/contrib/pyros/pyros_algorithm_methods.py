@@ -160,12 +160,7 @@ def ROSolver_iterative_solve(model_data):
         config.progress_logger.debug(f"PyROS working on iteration {k}...")
 
         master_soln = master_data.solve_master()
-        master_termination_not_acceptable = master_soln.pyros_termination_condition in {
-            pyrosTerminationCondition.robust_infeasible,
-            pyrosTerminationCondition.time_out,
-            pyrosTerminationCondition.subsolver_error,
-        }
-        if master_termination_not_acceptable:
+        if not master_soln.is_acceptable_solution_found:
             iter_log_record = IterationLogRecord(
                 iteration=k,
                 objective=None,
@@ -315,19 +310,11 @@ def ROSolver_iterative_solve(model_data):
                     "Robust feasibility and optimality of the reported "
                     "solution are not guaranteed."
                 )
-            robust_optimal = (
-                config.solve_master_globally
-                and config.objective_focus is ObjectiveType.worst_case
-            )
-            if robust_optimal:
-                termination_condition = pyrosTerminationCondition.robust_optimal
-            else:
-                termination_condition = pyrosTerminationCondition.robust_feasible
             iter_log_record.log(config.progress_logger.info)
             return GRCSResults(
                 master_results=master_soln,
                 separation_results=separation_results,
-                pyros_termination_condition=termination_condition,
+                pyros_termination_condition=master_soln.pyros_termination_condition,
                 iterations=k + 1,
             )
 

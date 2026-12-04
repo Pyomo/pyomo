@@ -11,7 +11,7 @@
 Containers for PyROS subproblem solve results.
 """
 
-from pyomo.opt import check_optimal_termination
+from pyomo.contrib.pyros.util import pyrosTerminationCondition as ptc
 
 
 class ROSolveResults:
@@ -87,6 +87,15 @@ class ROSolveResults:
         return "\n".join(lines)
 
 
+class MasterTerminationCondition:
+    GLOBALLY_OPTIMAL = "globally_optimal"
+    LOCALLY_OPTIMAL = "locally_optimal"
+    GLOBALLY_INFEASIBLE = "globally_infeasible"
+    LOCALLY_INFEASIBLE = "locally_infeasible"
+    TIME_OUT = "time_out"
+    SUBSOLVER_ERROR = "subsolver_error"
+
+
 class MasterResults:
     """
     Result of solving the master problem in a single PyROS iteration.
@@ -95,49 +104,58 @@ class MasterResults:
     ----------
     master_model : ConcreteModel
         Master model.
-    feasibility_problem_results : SolverResults
-        Feasibility problem subsolver results.
-    master_results_list : list of SolverResults
-        List of subsolver results for the master problem.
-    pyros_termination_condition : None or pyrosTerminationCondition
-        PyROS termination status established via solution of
-        the master problem.
-        If `None`, then no termination status has been established.
+    backup_solver_used : bool
+        True if a backup solver was used, False otherwise.
+    feasibility_problem_success : bool
+        True if the feasibility problem, used to initialize the
+        master problem, was solved successfully, False otherwise.
+    dr_polishing_success : bool
+        True if the decision rule polishing problem was solved
+        successfully, False otherwise.
+    termination_condition : MasterTerminationCondition
+        Outcome of solving the model.
     """
 
     def __init__(
         self,
         master_model=None,
-        feasibility_problem_results=None,
-        master_results_list=None,
-        pyros_termination_condition=None,
+        backup_solver_used=None,
+        feasibility_problem_success=None,
+        dr_polishing_success=None,
+        termination_condition=None,
     ):
         """Initialize self (see class docstring)."""
         self.master_model = master_model
-        self.feasibility_problem_results = feasibility_problem_results
-        if master_results_list is None:
-            self.master_results_list = []
-        else:
-            self.master_results_list = list(master_results_list)
-        self.pyros_termination_condition = pyros_termination_condition
+        self.backup_solver_used = backup_solver_used
+        self.feasibility_problem_success = feasibility_problem_success
+        self.dr_polishing_success = dr_polishing_success
+        self.termination_condition = termination_condition
 
     @property
-    def backup_solver_used(self):
+    def is_acceptable_solution_found(self):
         """
-        bool : True if a backup solver was used for the master problem,
-        False otherwise.
+        bool : True if an acceptable solution was found, False otherwise.
         """
-        return len(self.master_results_list) > 1
+        return self.termination_condition in {
+            MasterTerminationCondition.GLOBALLY_OPTIMAL,
+            MasterTerminationCondition.LOCALLY_OPTIMAL,
+        }
 
     @property
-    def feasibility_problem_success(self):
+    def pyros_termination_condition(self):
         """
-        bool : True if the feasibility problem was solved
-        successfully, False otherwise.
+        pyrosTerminationCondition : Return the PyROS solver termination
+        condition associated with ``self.termination_condition``.
         """
-        return self.feasibility_problem_results is None or check_optimal_termination(
-            self.feasibility_problem_results
-        )
+        term_cond_dict = {
+            MasterTerminationCondition.GLOBALLY_OPTIMAL: ptc.robust_optimal,
+            MasterTerminationCondition.LOCALLY_OPTIMAL: ptc.robust_locally_optimal,
+            MasterTerminationCondition.GLOBALLY_INFEASIBLE: ptc.robust_infeasible,
+            MasterTerminationCondition.LOCALLY_INFEASIBLE: ptc.robust_locally_infeasible,
+            MasterTerminationCondition.TIME_OUT: ptc.time_out,
+            MasterTerminationCondition.SUBSOLVER_ERROR: ptc.subsolver_error,
+        }
+        return term_cond_dict[self.termination_condition]
 
 
 class SeparationSolveCallResults:

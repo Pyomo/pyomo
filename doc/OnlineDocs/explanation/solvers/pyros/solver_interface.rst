@@ -199,16 +199,10 @@ attribute of the returned
 :attr:`~pyomo.contrib.pyros.solve_data.ROSolveResults`
 object is set to
 :attr:`~pyomo.contrib.pyros.util.pyrosTerminationCondition.robust_optimal`
-if and only if:
-
-1. Master problems are solved to global optimality
-   (by passing ``solve_master_globally=True``)
-2. A worst-case objective focus is chosen
-   (by setting ``objective_focus``
-   to :attr:`~pyomo.contrib.pyros.util.ObjectiveType.worst_case`)
-
+if and only if the master problems are solved to global optimality
+(by passing ``solve_master_globally=True``).
 Otherwise, the termination condition is set to
-:attr:`~pyomo.contrib.pyros.util.pyrosTerminationCondition.robust_feasible`.
+:attr:`~pyomo.contrib.pyros.util.pyrosTerminationCondition.robust_locally_optimal`.
 
 The
 :attr:`~pyomo.contrib.pyros.solve_data.ROSolveResults.final_objective_value`
@@ -247,7 +241,7 @@ if and only if:
    is either
    :attr:`~pyomo.contrib.pyros.util.pyrosTerminationCondition.robust_optimal`
    or 
-   :attr:`~pyomo.contrib.pyros.util.pyrosTerminationCondition.robust_feasible`
+   :attr:`~pyomo.contrib.pyros.util.pyrosTerminationCondition.robust_locally_optimal`.
 
 Otherwise, the solution is lost.
 

@@ -693,7 +693,7 @@ class RegressionTest(unittest.TestCase):
         )
         self.assertTrue(
             results.pyros_termination_condition,
-            pyrosTerminationCondition.robust_feasible,
+            pyrosTerminationCondition.robust_locally_optimal,
         )
 
     @unittest.skipUnless(
@@ -720,7 +720,7 @@ class RegressionTest(unittest.TestCase):
         )
         self.assertTrue(
             results.pyros_termination_condition,
-            pyrosTerminationCondition.robust_feasible,
+            pyrosTerminationCondition.robust_locally_optimal,
         )
 
     @unittest.skipUnless(
@@ -747,7 +747,7 @@ class RegressionTest(unittest.TestCase):
         )
         self.assertTrue(
             results.pyros_termination_condition,
-            pyrosTerminationCondition.robust_feasible,
+            pyrosTerminationCondition.robust_locally_optimal,
         )
 
     @unittest.skipUnless(ipopt_available, "IPOPT is not available.")
@@ -774,10 +774,11 @@ class RegressionTest(unittest.TestCase):
         # relative PyROS tolerance of 1e-4 should allow it, since
         # nominally, constraint violation is -20,
         # so scaled violation is 1e-3 / 20 = 5e-5 < 1e-4
-        # so PyROS should say robust feasible after 1 iteration
+        # so PyROS should say robust optimal after 1 iteration
         self.assertEqual(res.iterations, 1)
         self.assertEqual(
-            res.pyros_termination_condition, pyrosTerminationCondition.robust_feasible
+            res.pyros_termination_condition,
+            pyrosTerminationCondition.robust_locally_optimal,
         )
         self.assertAlmostEqual(res.final_objective_value, 0)
         self.assertAlmostEqual(m.x.value, 0)
@@ -856,10 +857,11 @@ class RegressionTest(unittest.TestCase):
         self.assertEqual(m.x.value, None)
 
         # should require only 2 iterations to solve,
-        # so robust feasible solution expected
+        # so robust optimal solution expected
         res2 = pyros_solver.solve(**pyros_args, max_iter=2)
         self.assertEqual(
-            res2.pyros_termination_condition, pyrosTerminationCondition.robust_feasible
+            res2.pyros_termination_condition,
+            pyrosTerminationCondition.robust_locally_optimal,
         )
         self.assertEqual(res2.iterations, 2)
         self.assertAlmostEqual(res2.final_objective_value, 1)
@@ -979,7 +981,7 @@ class RegressionTest(unittest.TestCase):
         )
         self.assertTrue(
             results.pyros_termination_condition,
-            pyrosTerminationCondition.robust_feasible,
+            pyrosTerminationCondition.robust_optimal,
         )
 
     @unittest.skipUnless(
@@ -1501,7 +1503,7 @@ class RegressionTest(unittest.TestCase):
         )
         self.assertEqual(
             res.pyros_termination_condition,
-            pyrosTerminationCondition.robust_feasible,
+            pyrosTerminationCondition.robust_optimal,
             msg=(
                 f"Returned termination condition for separation error"
                 "test is not {pyrosTerminationCondition.subsolver_error}.",
@@ -1544,11 +1546,10 @@ class RegressionTest(unittest.TestCase):
                 "solve_master_globally": True,
             },
         )
-        # check for robust feasible termination
+        # check for robust optimality termination
         self.assertEqual(
             results.pyros_termination_condition,
-            pyrosTerminationCondition.robust_feasible,
-            msg="Returned termination condition is not return robust_optimal.",
+            pyrosTerminationCondition.robust_locally_optimal,
         )
 
     @unittest.skipUnless(
@@ -1944,7 +1945,7 @@ class RegressionTest(unittest.TestCase):
 
         self.assertEqual(
             results.pyros_termination_condition,
-            pyrosTerminationCondition.robust_feasible,
+            pyrosTerminationCondition.robust_locally_optimal,
         )
 
     @unittest.skipUnless(ipopt_available, "IPOPT not available.")
@@ -2031,7 +2032,8 @@ class RegressionTest(unittest.TestCase):
             global_solver=ipopt,
         )
         self.assertEqual(
-            res.pyros_termination_condition, pyrosTerminationCondition.robust_feasible
+            res.pyros_termination_condition,
+            pyrosTerminationCondition.robust_locally_optimal,
         )
         self.assertEqual(res.iterations, 1)
         self.assertAlmostEqual(res.final_objective_value, 2)
@@ -2049,7 +2051,7 @@ class RegressionTest(unittest.TestCase):
         )
         self.assertEqual(
             res2.pyros_termination_condition,
-            pyrosTerminationCondition.robust_infeasible,
+            pyrosTerminationCondition.robust_locally_infeasible,
         )
         self.assertEqual(res2.iterations, 1)
 
@@ -2067,7 +2069,7 @@ class RegressionTest(unittest.TestCase):
         )
         self.assertEqual(
             res3.pyros_termination_condition,
-            pyrosTerminationCondition.robust_infeasible,
+            pyrosTerminationCondition.robust_locally_infeasible,
         )
         self.assertEqual(res3.iterations, 1)
 
@@ -2180,7 +2182,7 @@ class RegressionTest(unittest.TestCase):
         # appropriate, then subsolver error termination may occur
         self.assertEqual(
             results.pyros_termination_condition,
-            pyrosTerminationCondition.robust_feasible,
+            pyrosTerminationCondition.robust_locally_optimal,
         )
         self.assertEqual(results.iterations, 2)
         self.assertAlmostEqual(
@@ -2469,7 +2471,7 @@ class TestPyROSSeparationPriorityOrder(unittest.TestCase):
 
         self.assertEqual(
             res.pyros_termination_condition,
-            pyrosTerminationCondition.robust_feasible,
+            pyrosTerminationCondition.robust_locally_optimal,
             msg="Returned termination condition is not return robust_optimal.",
         )
         self.assertEqual(res.iterations, 1)
@@ -2503,7 +2505,7 @@ class TestPyROSSeparationPriorityOrder(unittest.TestCase):
         )
         self.assertEqual(
             res1.pyros_termination_condition,
-            pyrosTerminationCondition.robust_feasible,
+            pyrosTerminationCondition.robust_locally_optimal,
             msg="Returned termination condition is not return robust_optimal.",
         )
 
@@ -2522,7 +2524,7 @@ class TestPyROSSeparationPriorityOrder(unittest.TestCase):
         )
         self.assertEqual(
             res2.pyros_termination_condition,
-            pyrosTerminationCondition.robust_feasible,
+            pyrosTerminationCondition.robust_locally_optimal,
             msg="Returned termination condition is not return robust_optimal.",
         )
 
@@ -2840,7 +2842,8 @@ class TestPyROSVarsAsUncertainParams(unittest.TestCase):
             global_solver=ipopt_solver,
         )
         self.assertEqual(
-            res1.pyros_termination_condition, pyrosTerminationCondition.robust_feasible
+            res1.pyros_termination_condition,
+            pyrosTerminationCondition.robust_locally_optimal,
         )
 
         for model, adverb in zip([mdl2, mdl3], ["explicitly", "by bounds"]):
@@ -3217,7 +3220,7 @@ class TestSubsolverTiming(unittest.TestCase):
         )
         self.assertEqual(
             results.pyros_termination_condition,
-            pyrosTerminationCondition.robust_feasible,
+            pyrosTerminationCondition.robust_locally_optimal,
             msg="Did not identify robust optimal solution to problem instance.",
         )
         self.assertFalse(
@@ -3266,7 +3269,7 @@ class TestSubsolverTiming(unittest.TestCase):
         )
         self.assertEqual(
             results.pyros_termination_condition,
-            pyrosTerminationCondition.robust_feasible,
+            pyrosTerminationCondition.robust_locally_optimal,
             msg="Did not identify robust optimal solution to problem instance.",
         )
         self.assertFalse(
@@ -4395,7 +4398,8 @@ class TestPyROSNoVarsParams(unittest.TestCase):
         self.assertEqual(res.iterations, 1)
         self.assertAlmostEqual(res.final_objective_value, 0)
         self.assertEqual(
-            res.pyros_termination_condition, pyrosTerminationCondition.robust_feasible
+            res.pyros_termination_condition,
+            pyrosTerminationCondition.robust_locally_optimal,
         )
 
     @parameterized.expand([[True], [False]])
@@ -4442,7 +4446,8 @@ class TestPyROSNoVarsParams(unittest.TestCase):
         self.assertEqual(res.iterations, 2)
         self.assertAlmostEqual(res.final_objective_value, 1)
         self.assertEqual(
-            res.pyros_termination_condition, pyrosTerminationCondition.robust_feasible
+            res.pyros_termination_condition,
+            pyrosTerminationCondition.robust_locally_optimal,
         )
 
     @parameterized.expand([[True], [False]])
@@ -4484,7 +4489,8 @@ class TestPyROSNoVarsParams(unittest.TestCase):
         self.assertEqual(res.iterations, 1)
         self.assertAlmostEqual(res.final_objective_value, 0.5)
         self.assertEqual(
-            res.pyros_termination_condition, pyrosTerminationCondition.robust_feasible
+            res.pyros_termination_condition,
+            pyrosTerminationCondition.robust_locally_optimal,
         )
 
     @unittest.skipUnless(ipopt_available, "IPOPT is not available")
@@ -4521,7 +4527,8 @@ class TestPyROSNoVarsParams(unittest.TestCase):
         self.assertAlmostEqual(m.z.value, 1)
         self.assertAlmostEqual(m.y.value, 1)
         self.assertEqual(
-            res.pyros_termination_condition, pyrosTerminationCondition.robust_feasible
+            res.pyros_termination_condition,
+            pyrosTerminationCondition.robust_locally_optimal,
         )
 
 
@@ -4943,7 +4950,8 @@ class TestPyROSSolverAdvancedValidation(unittest.TestCase):
         # (or else this problem is trivially robust feasible)
         # infeasibility as uncertain lower bound may exceed upper bound
         self.assertEqual(
-            res.pyros_termination_condition, pyrosTerminationCondition.robust_infeasible
+            res.pyros_termination_condition,
+            pyrosTerminationCondition.robust_locally_infeasible,
         )
         self.assertEqual(res.iterations, 2)
 

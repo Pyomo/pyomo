@@ -692,7 +692,7 @@ and invoking the :meth:`~pyomo.contrib.pyros.pyros.PyROS.solve` method:
     ==============================================================================
     PyROS: The Pyomo Robust Optimization Solver, ...
     ...
-    Robust feasible solution identified.
+    Robust locally optimal solution identified.
     ...
     All done. Exiting PyROS.
     ==============================================================================
@@ -774,7 +774,7 @@ argument ``decision_rule_order``:
     ==============================================================================
     PyROS: The Pyomo Robust Optimization Solver, ...
     ...
-    Robust feasible solution identified.
+    Robust locally optimal solution identified.
     ...
     All done. Exiting PyROS.
     ==============================================================================
@@ -850,7 +850,7 @@ to the uncertainty set of the corresponding size:
     ...         decision_rule_order=1,
     ...         backup_global_solvers=[couenne],
     ...     )
-    ...     if res.pyros_termination_condition == pyros.pyrosTerminationCondition.robust_feasible:
+    ...     if res.pyros_termination_condition == pyros.pyrosTerminationCondition.robust_locally_optimal:
     ...         obj_vals[percent_size] = pyo.value(mdl.obj)
     ...         capex_vals[percent_size] = pyo.value(mdl.capex)
     ...         opex_vals[percent_size] = pyo.value(mdl.opex)
