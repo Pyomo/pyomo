@@ -399,26 +399,30 @@ def _get_solver(solver, solver_options=None):
     -------
     solver : solver object
     """
-    solver_name = solver
+    # A solver name: build the solver and set solver_options on it
     if isinstance(solver, str):
+        solver_name = solver
         solver = SolverFactory(solver_name)
         if isinstance(solver, UnknownSolver):
             raise RuntimeError(f"Unknown solver: '{solver_name}'")
-    elif not hasattr(solver, "solve"):
+        if solver_options is not None:
+            for key in solver_options:
+                solver.options[key] = solver_options[key]
+        return solver
+
+    # A solver object: check it and use it as given
+    if not hasattr(solver, "solve"):
         raise TypeError("Expected a solver name, e.g., 'ipopt', or a solver object")
-    elif isinstance(solver, SolverBase) and not isinstance(solver, LegacySolverWrapper):
+    if isinstance(solver, SolverBase) and not isinstance(solver, LegacySolverWrapper):
         raise TypeError(
             "Solvers from pyomo.contrib.solver are not supported yet. Use "
             "SolverFactory from pyomo.opt, e.g., SolverFactory('ipopt_v2')."
         )
     if solver_options is not None:
-        if not isinstance(solver_name, str):
-            raise ValueError(
-                "solver_options can only be used with a solver name. Set the "
-                "options on the solver object instead."
-            )
-        for key in solver_options:
-            solver.options[key] = solver_options[key]
+        raise ValueError(
+            "solver_options can only be used with a solver name. Set the "
+            "options on the solver object instead."
+        )
     return solver
 
 
@@ -1585,8 +1589,8 @@ class Estimator:
             build the solver internally with ``SolverFactory`` (``pyomo.opt``)
             and ``solver_options``, or a solver object from ``SolverFactory``,
             e.g., ``SolverFactory('ipopt')``, used as given. Default is None
-            (the Estimator's solver). "ef_ipopt" is kept for backward
-            compatibility and also means the Estimator's solver.
+            (the Estimator's solver, ``SolverFactory('ipopt_v2')`` unless
+            another solver was given to the Estimator).
         fix_theta : bool, optional
             If True, fix the theta values in the model. If False, leave them free.
             Default is False.
@@ -1632,7 +1636,7 @@ class Estimator:
         # Check solver and set options
         if solver == "k_aug":
             raise RuntimeError("k_aug no longer supported.")
-        if solver is None or solver == "ef_ipopt":
+        if solver is None:
             sol = self.solver
         elif isinstance(solver, str):
             sol = _get_solver(solver, self.solver_options)
@@ -2044,16 +2048,16 @@ class Estimator:
             build the solver internally with ``SolverFactory`` (``pyomo.opt``)
             and ``solver_options``, or a solver object from ``SolverFactory``,
             e.g., ``SolverFactory('ipopt')``, used as given. Default is None
-            (the Estimator's solver). "ef_ipopt" is kept for backward
-            compatibility and also means the Estimator's solver.
+            (the Estimator's solver, ``SolverFactory('ipopt_v2')`` unless
+            another solver was given to the Estimator).
         return_values: list, optional
             List of Variable names, used to return values from the model
             for data reconciliation
         calc_cov: boolean, optional
             DEPRECATED.
 
-            If True, calculate and return the covariance matrix
-            (only for "ef_ipopt" solver). Default is NOTSET
+            If True, calculate and return the covariance matrix.
+            Default is NOTSET
         cov_n: int, optional
             DEPRECATED.
 
@@ -2086,6 +2090,16 @@ class Estimator:
         # check if we are using deprecated parmest, which only knows "ef_ipopt"
         if self.pest_deprecated is not None and solver is None:
             solver = "ef_ipopt"
+        # "ef_ipopt" was an alias for the default solver; it is now None
+        elif self.pest_deprecated is None and solver == "ef_ipopt":
+            deprecation_warning(
+                "theta_est(): solver='ef_ipopt' is deprecated. It is an alias "
+                "for the default, solver=None, which uses the Estimator's "
+                "solver (ipopt_v2 unless another solver was given to the "
+                "Estimator).",
+                version="6.12.0",
+            )
+            solver = None
         if self.pest_deprecated is not None and calc_cov:
             return self.pest_deprecated.theta_est(
                 solver=solver,

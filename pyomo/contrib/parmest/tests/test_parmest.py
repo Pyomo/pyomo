@@ -25,6 +25,8 @@ from pyomo.common.fileutils import this_file_dir
 from pyomo.contrib.parmest.experiment import Experiment
 from pyomo.contrib.pynumero.asl import AmplInterface
 from pyomo.common.tee import capture_output
+from pyomo.common.log import LoggingIntercept
+from io import StringIO
 from pyomo.contrib.solver.common.factory import SolverFactory as ContribSolverFactory
 
 ipopt_available = pyo.SolverFactory("ipopt").available()
@@ -2466,16 +2468,32 @@ class TestEstimatorSolver(unittest.TestCase):
 
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
     def test_theta_est_default_and_ef_ipopt_use_estimator_solver(self):
-        # theta_est's default (None) and "ef_ipopt" (kept for backward
-        # compatibility) both use the Estimator's solver
+        # theta_est's default (None) uses the Estimator's solver. "ef_ipopt"
+        # is a deprecated alias for None, so it also uses the Estimator's
+        # solver and logs a deprecation warning.
         solver = pyo.SolverFactory("ipopt")
         solver.options["max_iter"] = 0
         pest = parmest.Estimator(self.exp_list, obj_function="SSE", solver=solver)
 
         with self.assertRaisesRegex(RuntimeError, "maxIterations"):
             pest.theta_est()
-        with self.assertRaisesRegex(RuntimeError, "maxIterations"):
-            pest.theta_est(solver="ef_ipopt")
+        log = StringIO()
+        with LoggingIntercept(log, "pyomo"):
+            with self.assertRaisesRegex(RuntimeError, "maxIterations"):
+                pest.theta_est(solver="ef_ipopt")
+        self.assertIn("solver='ef_ipopt' is deprecated", log.getvalue())
+
+    @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
+    def test_theta_est_ef_ipopt_matches_default(self):
+        # "ef_ipopt" gives the same estimate as the default (ipopt_v2)
+        pest = parmest.Estimator(self.exp_list, obj_function="SSE")
+        obj_default, theta_default = pest.theta_est()
+        log = StringIO()
+        with LoggingIntercept(log, "pyomo"):
+            obj, theta = pest.theta_est(solver="ef_ipopt")
+        self.assertIn("solver='ef_ipopt' is deprecated", log.getvalue())
+        self.assertAlmostEqual(obj, obj_default, places=8)
+        self.assertAlmostEqual(theta["theta"], theta_default["theta"], places=8)
 
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
     def test_theta_est_solver_object_for_one_call(self):
