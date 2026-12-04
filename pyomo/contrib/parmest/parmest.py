@@ -387,17 +387,17 @@ def _get_solver(solver, solver_options=None):
 
     Parameters
     ----------
-    solver : str or solver object
-        Solver name, e.g., 'ipopt', from which the solver is built internally
-        with ``SolverFactory``, or a solver object from ``SolverFactory``,
-        e.g., ``SolverFactory('ipopt')``
+    solver : str, OptSolver, or LegacySolverWrapper
+        Solver name, e.g., 'ipopt_v2', or a solver returned by
+        ``SolverFactory`` (``pyomo.opt``), e.g., ``SolverFactory('ipopt_v2')``
     solver_options : dict, optional
-        Options set on a solver built from a name. Not allowed with a
-        solver object.
+        Options set on a solver given by name. Not allowed with a solver
+        object; set the options on the solver object instead.
 
     Returns
     -------
-    solver : solver object
+    solver : OptSolver or LegacySolverWrapper
+        The solver built from the name, or the given solver object
     """
     # A solver name: build the solver and set solver_options on it
     if isinstance(solver, str):
@@ -605,11 +605,11 @@ def _compute_jacobian(experiment, theta_vals, step, solver, tee, solver_options)
     step : float
         Float used for relative perturbation of the parameters,
         e.g., step=0.02 is a 2% perturbation
-    solver : str or solver object
-        Solver name, e.g., 'ipopt', from which the solver is built internally
-        with ``SolverFactory`` (``pyomo.opt``) and ``solver_options``, or a
-        solver object from ``SolverFactory``, e.g., ``SolverFactory('ipopt')``,
-        used as given
+    solver : str, OptSolver, or LegacySolverWrapper
+        Solver name, e.g., 'ipopt_v2', or a solver returned by
+        ``SolverFactory`` (``pyomo.opt``), e.g., ``SolverFactory('ipopt_v2')``.
+        ``solver_options`` are set on a solver given by name; a solver object
+        is used as given.
     tee : bool
         Boolean solver option to be passed for verbose output
     solver_options: dict
@@ -718,11 +718,11 @@ def compute_covariance_matrix(
     step : float
         Float used for relative perturbation of the parameters,
         e.g., step=0.02 is a 2% perturbation
-    solver : str or solver object
-        Solver name, e.g., 'ipopt', from which the solver is built internally
-        with ``SolverFactory`` (``pyomo.opt``) and ``solver_options``, or a
-        solver object from ``SolverFactory``, e.g., ``SolverFactory('ipopt')``,
-        used as given
+    solver : str, OptSolver, or LegacySolverWrapper
+        Solver name, e.g., 'ipopt_v2', or a solver returned by
+        ``SolverFactory`` (``pyomo.opt``), e.g., ``SolverFactory('ipopt_v2')``.
+        ``solver_options`` are set on a solver given by name; a solver object
+        is used as given.
     tee : bool
         Boolean solver option to be passed for verbose output
     estimated_var: float, optional
@@ -834,11 +834,11 @@ def _finite_difference_FIM(
     step : float
         Float used for relative perturbation of the parameters,
         e.g., step=0.02 is a 2% perturbation
-    solver : str or solver object
-        Solver name, e.g., 'ipopt', from which the solver is built internally
-        with ``SolverFactory`` (``pyomo.opt``) and ``solver_options``, or a
-        solver object from ``SolverFactory``, e.g., ``SolverFactory('ipopt')``,
-        used as given
+    solver : str, OptSolver, or LegacySolverWrapper
+        Solver name, e.g., 'ipopt_v2', or a solver returned by
+        ``SolverFactory`` (``pyomo.opt``), e.g., ``SolverFactory('ipopt_v2')``.
+        ``solver_options`` are set on a solver given by name; a solver object
+        is used as given.
     tee : bool
         Boolean solver option to be passed for verbose output
     estimated_var: float or int, optional
@@ -924,11 +924,11 @@ def _kaug_FIM(
         Built-in objective function selected by the user, e.g., `SSE`
     theta_vals : dict
         Dictionary containing the estimates of the unknown parameters
-    solver : str or solver object
-        Solver name, e.g., 'ipopt', from which the solver is built internally
-        with ``SolverFactory`` (``pyomo.opt``) and ``solver_options``, or a
-        solver object from ``SolverFactory``, e.g., ``SolverFactory('ipopt')``,
-        used as given
+    solver : str, OptSolver, or LegacySolverWrapper
+        Solver name, e.g., 'ipopt_v2', or a solver returned by
+        ``SolverFactory`` (``pyomo.opt``), e.g., ``SolverFactory('ipopt_v2')``.
+        ``solver_options`` are set on a solver given by name; a solver object
+        is used as given.
     tee : bool
         Boolean solver option to be passed for verbose output
     estimated_var: float or int, optional
@@ -1102,15 +1102,16 @@ class Estimator:
     regularization_weight: float, optional
         Weighting factor for the regularization term. Used with
         ``regularization="L2"``. Default is 1.0.
-    solver: str or solver object, optional
-        A solver object specified by the user, e.g.,
-        ``SolverFactory('ipopt_v2')`` from ``pyomo.opt``, or a solver name,
-        e.g., 'ipopt', used to build the solver internally with
-        ``SolverFactory``, default=None. If not specified, default solver is
-        set to ``SolverFactory('ipopt_v2')``. The solver is used for every
-        solve, e.g., in ``theta_est``, ``objective_at_theta``, bootstrap and
-        the covariance calculation; ``theta_est`` and ``cov_est`` can be given
-        a different solver for one call.
+    solver: str, OptSolver, or LegacySolverWrapper, optional
+        Solver name, e.g., 'ipopt_v2', or a solver returned by
+        ``SolverFactory`` (``pyomo.opt``), e.g., ``SolverFactory('ipopt_v2')``
+        with its options set. ``solver_options`` are set on a solver given
+        by name; a solver object is used as given. Default is None, which
+        uses ``SolverFactory('ipopt_v2')`` with default settings. The solver
+        is used for every solve, e.g., in ``theta_est``,
+        ``objective_at_theta``, bootstrap and the covariance calculation;
+        ``theta_est`` and ``cov_est`` can be given a different solver for one
+        call.
     """
 
     # The singledispatchmethod decorator is used here as a deprecation
@@ -1584,13 +1585,14 @@ class Estimator:
         theta_vals : dict, optional
             Dictionary of theta values to set in the model. If None, use default values from experiment class.
             Default is None.
-        solver : str or solver object, optional
-            Solver for this call only: a solver name, e.g., 'ipopt', used to
-            build the solver internally with ``SolverFactory`` (``pyomo.opt``)
-            and ``solver_options``, or a solver object from ``SolverFactory``,
-            e.g., ``SolverFactory('ipopt')``, used as given. Default is None
-            (the Estimator's solver, ``SolverFactory('ipopt_v2')`` unless
-            another solver was given to the Estimator).
+        solver : str, OptSolver, or LegacySolverWrapper, optional
+            Solver for this call only: a solver name, e.g., 'ipopt_v2', or a
+            solver returned by ``SolverFactory`` (``pyomo.opt``), e.g.,
+            ``SolverFactory('ipopt_v2')``. ``solver_options`` are set on a
+            solver given by name; a solver object is used as given. Default
+            is None, which uses the Estimator's solver
+            (``SolverFactory('ipopt_v2')`` unless another solver was given to
+            the Estimator).
         fix_theta : bool, optional
             If True, fix the theta values in the model. If False, leave them free.
             Default is False.
@@ -1726,10 +1728,11 @@ class Estimator:
         method : str
             Covariance calculation method specified by the user,
             e.g., 'finite_difference'
-        solver : solver object
-            Solver from ``SolverFactory`` (``pyomo.opt``) used for the
-            re-solve and the covariance calculation. ``cov_est`` builds it
-            from a solver name if one is given.
+        solver : OptSolver or LegacySolverWrapper
+            Solver returned by ``SolverFactory`` (``pyomo.opt``), e.g.,
+            ``SolverFactory('ipopt_v2')``, used for the re-solve and the
+            covariance calculation. ``cov_est`` turns a solver name into a
+            solver object before calling this method.
         step : float
             Float used for relative perturbation of the parameters,
             e.g., step=0.02 is a 2% perturbation
@@ -2043,13 +2046,14 @@ class Estimator:
 
         Parameters
         ----------
-        solver: str or solver object, optional
-            Solver for this call only: a solver name, e.g., 'ipopt', used to
-            build the solver internally with ``SolverFactory`` (``pyomo.opt``)
-            and ``solver_options``, or a solver object from ``SolverFactory``,
-            e.g., ``SolverFactory('ipopt')``, used as given. Default is None
-            (the Estimator's solver, ``SolverFactory('ipopt_v2')`` unless
-            another solver was given to the Estimator).
+        solver: str, OptSolver, or LegacySolverWrapper, optional
+            Solver for this call only: a solver name, e.g., 'ipopt_v2', or a
+            solver returned by ``SolverFactory`` (``pyomo.opt``), e.g.,
+            ``SolverFactory('ipopt_v2')``. ``solver_options`` are set on a
+            solver given by name; a solver object is used as given. Default
+            is None, which uses the Estimator's solver
+            (``SolverFactory('ipopt_v2')`` unless another solver was given to
+            the Estimator).
         return_values: list, optional
             List of Variable names, used to return values from the model
             for data reconciliation
@@ -2124,13 +2128,15 @@ class Estimator:
             Covariance calculation method. Options - 'finite_difference',
             'reduced_hessian', and 'automatic_differentiation_kaug'.
             Default is 'finite_difference'
-        solver : str or solver object, optional
-            Solver for this call only: a solver name, e.g., 'ipopt', used to
-            build the solver internally with ``SolverFactory`` (``pyomo.opt``)
-            and ``solver_options``, or a solver object from ``SolverFactory``,
-            e.g., ``SolverFactory('ipopt')``, used as given. Default is None
-            (the Estimator's solver). The
-            'reduced_hessian' method solves with its own ipopt
+        solver : str, OptSolver, or LegacySolverWrapper, optional
+            Solver for this call only: a solver name, e.g., 'ipopt_v2', or a
+            solver returned by ``SolverFactory`` (``pyomo.opt``), e.g.,
+            ``SolverFactory('ipopt_v2')``. ``solver_options`` are set on a
+            solver given by name; a solver object is used as given. Default
+            is None, which uses the Estimator's solver
+            (``SolverFactory('ipopt_v2')`` unless another solver was given to
+            the Estimator). The 'reduced_hessian' method solves with its own
+            ipopt
             (``SolverFactory('ipopt')``): if the solver is ipopt (``'ipopt'``
             or ``'ipopt_v2'``), its options are used; otherwise a warning is
             logged and ``solver_options`` are used.
