@@ -1224,12 +1224,7 @@ class RegressionTest(unittest.TestCase):
             tee=True,
         )
         self.assertEqual(
-            res.pyros_termination_condition,
-            pyrosTerminationCondition.subsolver_error,
-            msg=(
-                f"Returned termination condition for separation error"
-                "test is not {pyrosTerminationCondition.subsolver_error}.",
-            ),
+            res.pyros_termination_condition, pyrosTerminationCondition.subsolver_error
         )
 
     @unittest.skipUnless(
@@ -1537,12 +1532,7 @@ class RegressionTest(unittest.TestCase):
             solve_master_globally=True,
         )
         self.assertEqual(
-            res.pyros_termination_condition,
-            pyrosTerminationCondition.robust_optimal,
-            msg=(
-                f"Returned termination condition for separation error"
-                "test is not {pyrosTerminationCondition.subsolver_error}.",
-            ),
+            res.pyros_termination_condition, pyrosTerminationCondition.robust_optimal
         )
 
     @unittest.skipUnless(
