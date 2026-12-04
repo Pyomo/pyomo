@@ -218,6 +218,56 @@ class TestDoEFiniteDifferenceAndReporting(unittest.TestCase):
                     source = doe.experiment.get_labeled_model()
                     self.assertEqual(source.theta[0].bounds, (3, 6))
 
+    def test_bounds_warning_message(self):
+        """Name each widened parameter with its perturbed range and new bounds."""
+        template = (
+            "Finite difference perturbation of unknown parameter '{name}' "
+            "(perturbed range [{lo}, {hi}]) falls outside its declared bounds "
+            "({lb}, {ub}). Widening the bounds to ({new_lb}, {new_ub}) for the "
+            "finite difference computation. The unknown parameters are fixed "
+            "during these solves, so this does not change the computed "
+            "sensitivities or FIM.\n"
+        )
+        for simultaneous, prefix in ((False, ""), (True, "base_model.")):
+            with self.subTest(simultaneous=simultaneous):
+                # A step of 0.25 keeps every perturbed value exactly representable.
+                doe = DesignOfExperiments(
+                    experiment=LinearExperiment(bounded=True),
+                    solver=ExactLinearSolver(),
+                    fd_formula="central",
+                    step=0.25,
+                    objective_option="zero",
+                )
+                output = StringIO()
+                with LoggingIntercept(output, "pyomo", logging.WARNING):
+                    if simultaneous:
+                        doe.create_doe_model()
+                    else:
+                        doe.compute_FIM()
+                # theta[0] = 3 in (3, 6) is perturbed below its lower bound;
+                # theta[1] = -4 in (-8, -4) is perturbed above its upper bound.
+                self.assertEqual(
+                    output.getvalue(),
+                    template.format(
+                        name=prefix + "theta[0]",
+                        lo=2.25,
+                        hi=3.75,
+                        lb=3,
+                        ub=6,
+                        new_lb=2.25,
+                        new_ub=6,
+                    )
+                    + template.format(
+                        name=prefix + "theta[1]",
+                        lo=-5.0,
+                        hi=-3.0,
+                        lb=-8,
+                        ub=-4,
+                        new_lb=-8,
+                        new_ub=-3.0,
+                    ),
+                )
+
     def test_one_sided_and_interior_bounds(self):
         """Keep all solved perturbations inside adjusted bounds without changing the source."""
         bound_cases = (
