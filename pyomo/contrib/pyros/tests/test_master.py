@@ -572,6 +572,7 @@ class TestSolveMaster(unittest.TestCase):
         with time_code(master_data.timing, "main", is_main_timer=True):
             master_soln = master_data.solve_master()
             self.assertIsNone(master_soln.feasibility_problem_success)
+            self.assertIsNone(master_soln.dr_polishing_success)
             self.assertIs(master_soln.master_model, master_data.master_model)
             self.assertFalse(master_soln.backup_solver_used)
             self.assertEqual(
@@ -604,6 +605,8 @@ class TestSolveMaster(unittest.TestCase):
             time.sleep(1)
             master_soln = master_data.solve_master()
             self.assertIsNone(master_soln.feasibility_problem_success)
+            self.assertIsNone(master_soln.dr_polishing_success)
+            self.assertFalse(master_soln.backup_solver_used)
             self.assertEqual(master_soln.master_model, master_data.master_model)
             self.assertEqual(
                 master_soln.termination_condition, MasterTerminationCondition.TIME_OUT
@@ -640,8 +643,10 @@ class TestSolveMaster(unittest.TestCase):
         with time_code(master_data.timing, "main", is_main_timer=True):
             time.sleep(1)
             master_soln = master_data.solve_master()
-            self.assertIsNotNone(master_soln.feasibility_problem_success)
+            self.assertTrue(master_soln.feasibility_problem_success)
             self.assertIs(master_soln.master_model, master_data.master_model)
+            self.assertIsNone(master_soln.dr_polishing_success)
+            self.assertFalse(master_soln.backup_solver_used)
             self.assertEqual(
                 master_soln.termination_condition, MasterTerminationCondition.TIME_OUT
             )
