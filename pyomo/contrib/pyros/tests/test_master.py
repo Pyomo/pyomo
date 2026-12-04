@@ -15,6 +15,7 @@ objects.
 import logging
 import time
 import pyomo.common.unittest as unittest
+from pyomo.common.tee import LoggingIntercept
 
 from pyomo.common.collections import Bunch
 from pyomo.common.dependencies import numpy_available, scipy_available
@@ -610,7 +611,10 @@ class TestSolveMaster(unittest.TestCase):
             )
         )
         master_data = MasterProblemData(model_data)
-        with time_code(master_data.timing, "main", is_main_timer=True):
+        with (
+            LoggingIntercept(level=logging.WARNING) as LOG,
+            time_code(master_data.timing, "main", is_main_timer=True),
+        ):
             master_soln = master_data.solve_master()
 
         self.assertIsNone(master_soln.feasibility_problem_success)
@@ -620,6 +624,13 @@ class TestSolveMaster(unittest.TestCase):
         self.assertEqual(
             master_soln.termination_condition,
             MasterTerminationCondition.SUBSOLVER_ERROR,
+        )
+        self.assertRegex(
+            LOG.getvalue(),
+            (
+                r"Could not successfully solve master.*iteration 0.*global optimizers"
+                r".*locallyOptimal.*deterministic model"
+            ),
         )
 
     @unittest.skipUnless(
