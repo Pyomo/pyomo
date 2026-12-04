@@ -720,19 +720,19 @@ class _MasterTerminationProcessor:
     def is_globally_optimal(self):
         """
         bool : True if the master problem was solved to a global
-        optimality status, False otherwise.
+        optimality status by the global solver, False otherwise.
         """
-        return (
-            self.termination_condition == tc.globallyOptimal
-            or self.is_solved_globally
-            and self.termination_condition == tc.optimal
-        )
+        return self.is_solved_globally and self.termination_condition in {
+            tc.optimal,
+            tc.globallyOptimal,
+        }
 
     @property
     def is_locally_optimal(self):
         """
         bool : True if the master problem was solved to
-        local optimality, False otherwise.
+        a status that qualifies as locally optimal, False
+        otherwise.
         """
         return self.termination_condition in {
             tc.globallyOptimal,
@@ -744,7 +744,8 @@ class _MasterTerminationProcessor:
     def is_optimality_target_reached(self):
         """
         bool : True if the master problem was solved to an acceptable
-        optimality status, based on whether a global solver was used.
+        optimality status, based on the termination status and
+        on whether or not a global solver was used.
         """
         return self.is_globally_optimal or (
             not self.is_solved_globally and self.is_locally_optimal
@@ -806,7 +807,7 @@ class _MasterTerminationProcessor:
             return MasterTerminationCondition.TIME_OUT
         elif self.is_globally_optimal:
             return MasterTerminationCondition.GLOBALLY_OPTIMAL
-        elif self.is_locally_optimal:
+        elif self.is_locally_optimal and self.is_optimality_target_reached:
             return MasterTerminationCondition.LOCALLY_OPTIMAL
         elif self.is_globally_infeasible:
             return MasterTerminationCondition.GLOBALLY_INFEASIBLE

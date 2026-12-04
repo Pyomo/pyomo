@@ -581,6 +581,47 @@ class TestSolveMaster(unittest.TestCase):
                 MasterTerminationCondition.LOCALLY_OPTIMAL,
             )
 
+    @unittest.skipUnless(
+        SolverFactory('ipopt').available(exception_flag=False),
+        "IPOPT is not available.",
+    )
+    def test_solve_master_locally_optimal_global_solver(self):
+        model_data = build_simple_model_data()
+        model_data.timing = TimingData()
+
+        class my_solver:
+            def available(self):
+                return True
+
+            def solve(self, *args, **kwargs):
+                res = SolverFactory("ipopt").solve(*args, **kwargs)
+                # modify for testing purposes
+                res.solver.termination_condition = TerminationCondition.locallyOptimal
+                return res
+
+        model_data.config.update(
+            dict(
+                local_solver=my_solver(),
+                global_solver=my_solver(),
+                backup_local_solvers=[],
+                backup_global_solvers=[],
+                tee=False,
+                solve_master_globally=True,
+            )
+        )
+        master_data = MasterProblemData(model_data)
+        with time_code(master_data.timing, "main", is_main_timer=True):
+            master_soln = master_data.solve_master()
+
+        self.assertIsNone(master_soln.feasibility_problem_success)
+        self.assertIsNone(master_soln.dr_polishing_success)
+        self.assertIs(master_soln.master_model, master_data.master_model)
+        self.assertFalse(master_soln.backup_solver_used)
+        self.assertEqual(
+            master_soln.termination_condition,
+            MasterTerminationCondition.SUBSOLVER_ERROR,
+        )
+
     @unittest.skipUnless(baron_available, "Global NLP solver is not available")
     def test_solve_master_timeout_on_master(self):
         """
