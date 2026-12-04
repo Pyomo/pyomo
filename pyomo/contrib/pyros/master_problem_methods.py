@@ -879,7 +879,7 @@ def solver_call_master(master_data):
         if termination_processor.is_termination_unsupported:
             raise NotImplementedError(
                 f"Processing of termination condition "
-                f"{results.solver.termination_condition} "
+                f"{results.solver.termination_condition!r} "
                 f"for attempt at {solve_mode} solution of master problem "
                 f"of iteration {master_data.iteration} "
                 "is currently not supported by PyROS. "

@@ -22,7 +22,7 @@ from pyomo.core.base import ConcreteModel, Constraint, minimize, Objective, Para
 from pyomo.core.expr import exp
 from pyomo.core.expr.compare import assertExpressionsEqual
 from pyomo.environ import SolverFactory
-from pyomo.opt import TerminationCondition
+from pyomo.opt import SolverResults, TerminationCondition
 
 from pyomo.contrib.pyros.uncertainty_sets import BoxSet
 from pyomo.contrib.pyros.master_problem_methods import (
@@ -621,6 +621,86 @@ class TestSolveMaster(unittest.TestCase):
             master_soln.termination_condition,
             MasterTerminationCondition.SUBSOLVER_ERROR,
         )
+
+    @unittest.skipUnless(
+        SolverFactory('ipopt').available(exception_flag=False),
+        "IPOPT is not available.",
+    )
+    def test_solve_master_backup_solver(self):
+        model_data = build_simple_model_data()
+        model_data.timing = TimingData()
+
+        class my_solver:
+            def available(self):
+                return True
+
+            def solve(self, *args, **kwargs):
+                res = SolverResults()
+                res.solver.termination_condition = TerminationCondition.unknown
+                return res
+
+        model_data.config.update(
+            dict(
+                local_solver=my_solver(),
+                global_solver=my_solver(),
+                backup_local_solvers=[SolverFactory("ipopt")],
+                backup_global_solvers=[],
+                tee=False,
+                solve_master_globally=False,
+            )
+        )
+        master_data = MasterProblemData(model_data)
+        with time_code(master_data.timing, "main", is_main_timer=True):
+            master_soln = master_data.solve_master()
+
+        self.assertIsNone(master_soln.feasibility_problem_success)
+        self.assertIsNone(master_soln.dr_polishing_success)
+        self.assertIs(master_soln.master_model, master_data.master_model)
+        self.assertTrue(master_soln.backup_solver_used)
+        self.assertEqual(
+            master_soln.termination_condition,
+            MasterTerminationCondition.LOCALLY_OPTIMAL,
+        )
+
+    @unittest.skipUnless(
+        SolverFactory('ipopt').available(exception_flag=False),
+        "IPOPT is not available.",
+    )
+    def test_solve_master_unsupported_termination(self):
+        model_data = build_simple_model_data()
+        model_data.timing = TimingData()
+
+        class my_solver:
+            def available(self):
+                return True
+
+            def solve(self, *args, **kwargs):
+                res = SolverResults()
+                # not a real Pyomo termination condition.
+                # PyROS should check the termination condition
+                # and raise exception
+                res.solver.termination_condition = "unreal"
+                return res
+
+        model_data.config.update(
+            dict(
+                local_solver=my_solver(),
+                global_solver=my_solver(),
+                backup_global_solvers=[],
+                tee=False,
+                solve_master_globally=True,
+            )
+        )
+        master_data = MasterProblemData(model_data)
+        exc_str = (
+            "Processing of termination condition.*unreal.*global.*iteration 0.*"
+            "Please report.*PyROS developers"
+        )
+        with (
+            self.assertRaisesRegex(NotImplementedError, exc_str),
+            time_code(master_data.timing, "main", is_main_timer=True),
+        ):
+            master_data.solve_master()
 
     @unittest.skipUnless(baron_available, "Global NLP solver is not available")
     def test_solve_master_timeout_on_master(self):
