@@ -988,6 +988,41 @@ class RegressionTest(unittest.TestCase):
         SolverFactory('baron').license_is_valid(),
         "Global NLP solver is not available and licensed.",
     )
+    def test_dr_polishing_time_limit(self):
+        m = build_leyffer()
+        interval = BoxSet(bounds=[(0.25, 2)])
+        local_subsolver = TimeDelaySolver(
+            # DR polishing should be the fourth problem
+            # solved by the 'local' solver
+            calls_to_sleep=3,
+            sub_solver=SolverFactory("baron"),
+            max_time=2,
+        )
+        global_subsolver = SolverFactory("baron")
+        pyros_solver = SolverFactory("pyros")
+        results = pyros_solver.solve(
+            model=m,
+            first_stage_variables=[m.x1],
+            second_stage_variables=[m.x2],
+            uncertain_params=[m.u],
+            uncertainty_set=interval,
+            local_solver=local_subsolver,
+            global_solver=global_subsolver,
+            objective_focus=ObjectiveType.worst_case,
+            decision_rule_order=1,
+            solve_master_globally=False,
+            bypass_local_separation=True,
+            time_limit=1,
+        )
+        self.assertEqual(
+            results.pyros_termination_condition, pyrosTerminationCondition.time_out
+        )
+        self.assertEqual(results.iterations, 2)
+
+    @unittest.skipUnless(
+        SolverFactory('baron').license_is_valid(),
+        "Global NLP solver is not available and licensed.",
+    )
     def test_separation_terminate_time_limit(self):
         """
         Test PyROS time limit status returned in event
