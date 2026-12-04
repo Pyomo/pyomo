@@ -847,6 +847,9 @@ class DesignOfExperiments:
         for k, v in model.unknown_parameters.items():
             curr_step = v * self.step
 
+            # Column layout of measurement_vals_np: central stores a (+, -) pair
+            # per parameter. Forward and backward store the nominal response in
+            # column 0, then one perturbed response per parameter (hence i + 1).
             if self.fd_formula == FiniteDifferenceStep.central:
                 col_1 = 2 * i
                 col_2 = 2 * i + 1
