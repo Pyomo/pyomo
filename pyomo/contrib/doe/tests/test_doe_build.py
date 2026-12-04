@@ -165,6 +165,9 @@ class TestDoeBuild(unittest.TestCase):
 
             diff = (-1) ** s * doe_obj.step
 
+            # parameter_scenarios now points at scenario_blocks[0] components (the
+            # base model is deleted), so take the CUID relative to that block to
+            # find the matching parameter on scenario_blocks[s].
             param_val = pyo.value(
                 pyo.ComponentUID(
                     param, context=model.scenario_blocks[0]
