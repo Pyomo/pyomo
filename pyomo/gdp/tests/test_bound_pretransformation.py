@@ -1156,3 +1156,70 @@ class TestBoundPretransformation(unittest.TestCase):
         self.assertEqual(len(cons), 0)
         cons = bt.get_transformed_constraints(m.c, m.d1.disjunction2)
         self.assertEqual(len(cons), 0)
+
+    def test_transformed_bound_constraints_preserve_units(self):
+        from pyomo.common.dependencies import pint_available
+
+        if not pint_available:
+            self.skipTest("Pint is not available")
+        from pyomo.environ import units as pyunits
+        from pyomo.util.check_units import assert_units_consistent
+
+        m = ConcreteModel()
+        flow_unit = pyunits.mol / pyunits.s
+        m.flow_nom = 3278.0 * flow_unit
+        m.flow = Var([0], bounds=(0, 5000), units=flow_unit)
+        m.eff = Var(bounds=(0, 1), units=pyunits.dimensionless)
+        m.len_m = Var(bounds=(0, 5000), units=pyunits.m)
+
+        m.d1 = Disjunct()
+        m.d1.c_flow = Constraint(expr=m.flow[0] == m.flow_nom)
+        m.d1.c_eff = Constraint(expr=m.eff == 0.99)
+        m.d1.c_len = Constraint(
+            expr=pyunits.convert(m.len_m, to_units=pyunits.km) <= 2.0 * pyunits.km
+        )
+
+        m.d2 = Disjunct()
+        m.d2.c_flow = Constraint(expr=m.flow[0] == m.flow_nom - 10.0 * flow_unit)
+        m.d2.c_eff = Constraint(expr=m.eff == 0.90)
+        m.d2.c_len = Constraint(expr=m.len_m <= 1500.0 * pyunits.m)
+
+        m.disjunction = Disjunction(expr=[m.d1, m.d2])
+
+        assert_units_consistent(m)
+
+        bt = TransformationFactory('gdp.bound_pretransformation')
+        bt.apply_to(m)
+
+        cons = bt.get_transformed_constraints(m.flow[0], m.disjunction)
+        self.assertEqual(len(cons), 2)
+        flow_var_unit = m.flow[0].get_units()
+        assertExpressionsEqual(
+            self,
+            cons[0].expr,
+            (3278.0 * flow_var_unit) * m.d1.binary_indicator_var
+            + (3268.0 * flow_var_unit) * m.d2.binary_indicator_var
+            <= m.flow[0],
+        )
+        assertExpressionsEqual(
+            self,
+            cons[1].expr,
+            (3278.0 * flow_var_unit) * m.d1.binary_indicator_var
+            + (3268.0 * flow_var_unit) * m.d2.binary_indicator_var
+            >= m.flow[0],
+        )
+
+        len_cons = bt.get_transformed_constraints(m.len_m, m.disjunction)
+        self.assertEqual(len(len_cons), 2)
+        assertExpressionsEqual(
+            self,
+            len_cons[1].expr,
+            (2000.0 * pyunits.m) * m.d1.binary_indicator_var
+            + (1500.0 * pyunits.m) * m.d2.binary_indicator_var
+            >= m.len_m,
+        )
+
+        assert_units_consistent(m)
+
+        TransformationFactory('gdp.bigm').apply_to(m)
+        assert_units_consistent(m)
