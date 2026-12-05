@@ -661,7 +661,10 @@ class TestSolveMaster(unittest.TestCase):
             )
         )
         master_data = MasterProblemData(model_data)
-        with time_code(master_data.timing, "main", is_main_timer=True):
+        with (
+            time_code(master_data.timing, "main", is_main_timer=True),
+            LoggingIntercept(module="pyomo.contrib.pyros", level=logging.DEBUG) as LOG,
+        ):
             master_soln = master_data.solve_master()
 
         self.assertIsNone(master_soln.feasibility_problem_success)
@@ -671,6 +674,10 @@ class TestSolveMaster(unittest.TestCase):
         self.assertEqual(
             master_soln.termination_condition,
             MasterTerminationCondition.LOCALLY_OPTIMAL,
+        )
+        self.assertRegex(
+            LOG.getvalue(),
+            r"Invoking backup.*.*IPOPT.*\(solver 2 of 2\).*master.*iteration 0",
         )
 
     @unittest.skipUnless(
