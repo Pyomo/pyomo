@@ -31,7 +31,7 @@ class ROSolveResults:
     final_objective_value : float, optional
         Final objective function value to report.
     pyros_termination_condition : pyrosTerminationCondition, optional
-        PyROS-specific termination condition.
+        An indicator for the reason that the PyROS solver terminated.
 
     Attributes
     ----------
@@ -48,7 +48,7 @@ class ROSolveResults:
         If a worst-case objective focus was elected, then
         the value of the worst-case objective function is reported.
     pyros_termination_condition : pyrosTerminationCondition
-        Indicator of the manner of termination.
+        An indicator for the reason that the PyROS solver terminated.
     """
 
     def __init__(
