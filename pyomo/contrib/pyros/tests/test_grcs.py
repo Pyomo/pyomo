@@ -2497,7 +2497,6 @@ class TestPyROSSeparationPriorityOrder(unittest.TestCase):
         self.assertEqual(
             res.pyros_termination_condition,
             pyrosTerminationCondition.robust_locally_optimal,
-            msg="Returned termination condition is not return robust_optimal.",
         )
         self.assertEqual(res.iterations, 1)
         assert_optimal_termination(local_subsolver.solve(m_det))
@@ -2531,7 +2530,6 @@ class TestPyROSSeparationPriorityOrder(unittest.TestCase):
         self.assertEqual(
             res1.pyros_termination_condition,
             pyrosTerminationCondition.robust_locally_optimal,
-            msg="Returned termination condition is not return robust_optimal.",
         )
 
         m2.pyros_separation_priority = Suffix()
@@ -2550,7 +2548,6 @@ class TestPyROSSeparationPriorityOrder(unittest.TestCase):
         self.assertEqual(
             res2.pyros_termination_condition,
             pyrosTerminationCondition.robust_locally_optimal,
-            msg="Returned termination condition is not return robust_optimal.",
         )
 
         # confirm results are identical
@@ -2950,7 +2947,6 @@ class testBypassingSeparation(unittest.TestCase):
         self.assertEqual(
             results.pyros_termination_condition,
             pyrosTerminationCondition.robust_optimal,
-            msg="Returned termination condition is not return robust_optimal.",
         )
 
         # since robust optimal, we also expect warning-level logger
@@ -3039,8 +3035,8 @@ class testUninitializedVars(unittest.TestCase):
                 pyrosTerminationCondition.robust_optimal,
                 msg=(
                     "Returned termination condition for solve with"
-                    f"decision rule order {dr_order} is not return "
-                    "robust_optimal."
+                    f"decision rule order {dr_order} is not "
+                    f"{pyrosTerminationCondition.robust_optimal}."
                 ),
             )
 
@@ -3295,7 +3291,7 @@ class TestSubsolverTiming(unittest.TestCase):
         self.assertEqual(
             results.pyros_termination_condition,
             pyrosTerminationCondition.robust_locally_optimal,
-            msg="Did not identify robust optimal solution to problem instance.",
+            msg="Did not identify robust locally optimal solution to problem instance.",
         )
         self.assertFalse(
             math.isnan(results.time),
