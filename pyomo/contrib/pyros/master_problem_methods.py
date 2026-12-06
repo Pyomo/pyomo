@@ -833,6 +833,13 @@ def solver_call_master(master_data):
     backup_solver_used : bool
         True if at least one backup solver was
         called to solve the problem, False otherwise.
+
+    Raises
+    ------
+    NotImplementedError
+        If a call to a subsolver yields a results object
+        with a termination condition that is currently not
+        supported for processing.
     """
     config = master_data.config
     master_model = master_data.master_model
