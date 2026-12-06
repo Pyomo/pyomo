@@ -191,18 +191,28 @@ Results Object
 The :meth:`~pyomo.contrib.pyros.pyros.PyROS.solve` method returns
 an :class:`~pyomo.contrib.pyros.solve_data.ROSolveResults` object.
 
-When the PyROS :meth:`~pyomo.contrib.pyros.pyros.PyROS.solve` method
-has successfully solved a given robust optimization problem,
-the
+The
 :attr:`~pyomo.contrib.pyros.solve_data.ROSolveResults.pyros_termination_condition`
-attribute of the returned
-:attr:`~pyomo.contrib.pyros.solve_data.ROSolveResults`
-object is set to
-:attr:`~pyomo.contrib.pyros.util.pyrosTerminationCondition.robust_optimal`
-if and only if the master problems are solved to global optimality
-(by passing ``solve_master_globally=True``).
-Otherwise, the termination condition is set to
-:attr:`~pyomo.contrib.pyros.util.pyrosTerminationCondition.robust_locally_optimal`.
+attribute of the results object
+indicates the reason that
+:meth:`~pyomo.contrib.pyros.pyros.PyROS.solve`
+terminated. Note that:
+
+* Robust optimality and infeasibility are always established
+  subject to the user's choice of
+  objective focus (``objective_focus``)
+  and, where applicable, decision-rule approximation (``decision_rule_order``).
+* Global optimality, as opposed to local optimality,
+  is established only if the
+  master problems are solved to global optimality
+  with a user-provided subordinate global solver
+  (i.e., the optional argument ``solve_master_globally=True`` is passed
+  to :meth:`~pyomo.contrib.pyros.pyros.PyROS.solve`).
+* Similarly, global infeasibility, as opposed to local infeasibility,
+  is established according to the value of ``solve_master_globally``.
+  In some cases, robust global infeasibility can be established
+  before any master problems are solved, regardless of the value of
+  ``solve_master_globally``.
 
 The
 :attr:`~pyomo.contrib.pyros.solve_data.ROSolveResults.final_objective_value`
