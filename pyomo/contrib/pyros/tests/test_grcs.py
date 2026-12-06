@@ -3242,7 +3242,6 @@ class TestSubsolverTiming(unittest.TestCase):
         self.assertEqual(
             results.pyros_termination_condition,
             pyrosTerminationCondition.robust_locally_optimal,
-            msg="Did not identify robust optimal solution to problem instance.",
         )
         self.assertFalse(
             math.isnan(results.time),
