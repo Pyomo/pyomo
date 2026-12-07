@@ -257,6 +257,7 @@ class BoundPretransformation(Transformation):
                     # don't want to create a bunch of empty Blocks and things as
                     # if there were, so we continue to the next.
                     continue
+                v_units = v.get_units()
                 all_lbs = True
                 all_ubs = True
                 lb_expr = 0
@@ -277,7 +278,8 @@ class BoundPretransformation(Transformation):
                         if not all_lbs:
                             break
                     if all_lbs:
-                        lb_expr += lb * disj.binary_indicator_var
+                        coef = lb * v_units if v_units is not None else lb
+                        lb_expr += coef * disj.binary_indicator_var
                         # If these bounds came from above here in the GDP
                         # hierarchy, this disjunct might not actually have
                         # constraints to deactivate. If it does, we add them to
@@ -286,7 +288,8 @@ class BoundPretransformation(Transformation):
                         if disj in v_bounds['to_deactivate']:
                             deactivate_lower.update(v_bounds['to_deactivate'][disj])
                     if all_ubs:
-                        ub_expr += ub * disj.binary_indicator_var
+                        coef = ub * v_units if v_units is not None else ub
+                        ub_expr += coef * disj.binary_indicator_var
                         if disj in v_bounds['to_deactivate']:
                             deactivate_upper.update(v_bounds['to_deactivate'][disj])
 
