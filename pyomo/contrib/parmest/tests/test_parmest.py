@@ -2454,16 +2454,39 @@ class TestParmestBlockEF(unittest.TestCase):
         )
 
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
-    def test_objective_at_theta_separate_matches_combined(self):
+    def test_objective_at_theta_matches_separate_experiments(self):
+        # Without a prior, obj is the mean of the separate experiment solves
         pest = _build_estimator([(1.0, 2.0), (2.0, 4.0)])
 
         theta_values = pd.DataFrame([[0.0], [1.0], [2.5]], columns=["theta"])
-        combined = pest.objective_at_theta(theta_values=theta_values)
-        separate = pest.objective_at_theta(
-            theta_values=theta_values, separate_experiments=True
+        obj_at_theta = pest.objective_at_theta(theta_values=theta_values)
+        separate = pest.experiment_results_at_theta(
+            theta_values, separate_experiments=True
         )
 
-        pd.testing.assert_frame_equal(combined, separate)
+        np.testing.assert_allclose(
+            obj_at_theta["obj"], separate.groupby("theta_index")["obj"].mean()
+        )
+
+    @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
+    def test_objective_at_theta_is_the_estimation_objective(self):
+        # obj must include terms outside the experiments, such as the L2 prior
+        exp_list = [
+            LinearThetaExperiment(x=x, y=y) for x, y in [(1.0, 2.0), (2.0, 4.0)]
+        ]
+        prior_fim = pd.DataFrame([[4.0]], index=["theta"], columns=["theta"])
+        pest = parmest.Estimator(
+            exp_list,
+            obj_function="SSE",
+            regularization="L2",
+            prior_FIM=prior_fim,
+            theta_ref={"theta": 0.0},
+        )
+        obj, theta = pest.theta_est()
+
+        obj_at_theta = pest.objective_at_theta(theta_values=pd.DataFrame([theta]))
+
+        self.assertAlmostEqual(obj_at_theta.loc[0, "obj"], obj, places=8)
 
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
     def test_objective_at_theta_keeps_estimation_state(self):

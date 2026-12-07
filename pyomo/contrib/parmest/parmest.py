@@ -1477,8 +1477,13 @@ class Estimator:
         self.ef_instance = model
         return model
 
-    # Estimator attributes that each _Q_opt call overwrites with its solution
-    _ESTIMATION_STATE_ATTRS = ("ef_instance", "estimated_theta", "obj_value")
+    # Estimator attributes that hold the last estimate and that cov_est reads
+    _ESTIMATION_STATE_ATTRS = (
+        "ef_instance",
+        "estimated_theta",
+        "obj_value",
+        "obj_probability_constant",
+    )
 
     def _save_estimation_state(self):
         """
@@ -2366,8 +2371,17 @@ class Estimator:
 
     def _experiment_rows_at_theta(self, theta, separate_experiments):
         """
-        Return [experiment, obj, solver_termination] for each experiment with
-        theta fixed. obj is NaN if the solve is not optimal.
+        Solve with theta fixed.
+
+        Returns
+        -------
+        experiment_rows : list
+            [experiment, obj, solver_termination] for each experiment.
+        objective : float or None
+            The objective that theta_est minimizes, or None if the
+            experiments are solved separately.
+
+        Objective values are NaN if the solve is not optimal.
         """
         experiment_rows = []
 
@@ -2384,7 +2398,7 @@ class Estimator:
                 else:
                     obj = np.nan
                 experiment_rows.append([experiment_number, obj, str(termination)])
-            return experiment_rows
+            return experiment_rows, None
 
         # With theta fixed the scenario blocks are decoupled, so an optimal
         # combined solve means every experiment is optimal
@@ -2397,7 +2411,10 @@ class Estimator:
                 obj = np.nan
             experiment_number = pyo.value(model.scenario_number[i])
             experiment_rows.append([experiment_number, obj, str(termination)])
-        return experiment_rows
+        # The combined objective, not the mean of the experiment rows, so any
+        # term outside the experiments (e.g., a prior) is included
+        objective = pyo.value(model.Obj) if optimal else np.nan
+        return experiment_rows, objective
 
     def experiment_results_at_theta(
         self, theta_values=None, separate_experiments=False
@@ -2424,6 +2441,18 @@ class Estimator:
             theta_names, ``experiment``, ``obj`` and ``solver_termination``.
             ``obj`` is NaN if the solve is not optimal.
         """
+        experiment_results, _ = self._results_at_theta(
+            theta_values, separate_experiments
+        )
+        return experiment_results
+
+    def _results_at_theta(self, theta_values, separate_experiments):
+        """
+        Solve with theta fixed at each row of theta_values. Return the
+        experiment_results_at_theta table and a table with columns
+        theta_names and ``obj``, the objective that theta_est minimizes
+        (NaN with separate_experiments).
+        """
         template_model = self._create_parmest_model(0)
         theta_names, theta_cuids = self._expanded_theta_info(template_model)
         theta_names = list(theta_names)
@@ -2443,22 +2472,26 @@ class Estimator:
         # The combined solves overwrite the estimation model used by cov_est
         prior_state = self._save_estimation_state()
 
-        # One list of experiment rows per theta, as the task manager expects
+        # One (experiment rows, objective row) pair per theta
         local_results = []
         try:
             for theta_index, theta in local_tasks:
                 theta_row = [theta[name] for name in theta_names]
-                experiment_rows = []
-                for row in self._experiment_rows_at_theta(theta, separate_experiments):
-                    experiment_rows.append([theta_index] + theta_row + row)
-                local_results.append(experiment_rows)
+                rows, objective = self._experiment_rows_at_theta(
+                    theta, separate_experiments
+                )
+                experiment_rows = [[theta_index] + theta_row + row for row in rows]
+                objective = np.nan if objective is None else objective
+                local_results.append((experiment_rows, theta_row + [objective]))
         finally:
             self._restore_estimation_state(prior_state)
 
         global_results = task_mgr.allgather_global_data(local_results)
         all_experiment_rows = []
-        for experiment_rows in global_results:
+        objective_rows = []
+        for experiment_rows, objective_row in global_results:
             all_experiment_rows.extend(experiment_rows)
+            objective_rows.append(objective_row)
 
         experiment_results = pd.DataFrame(
             data=all_experiment_rows,
@@ -2466,14 +2499,10 @@ class Estimator:
             + theta_names
             + ["experiment", "obj", "solver_termination"],
         )
-        return experiment_results
+        obj_at_theta = pd.DataFrame(data=objective_rows, columns=theta_names + ["obj"])
+        return experiment_results, obj_at_theta
 
-    def objective_at_theta(
-        self,
-        theta_values=None,
-        initialize_parmest_model=False,
-        separate_experiments=False,
-    ):
+    def objective_at_theta(self, theta_values=None, initialize_parmest_model=False):
         """
         Objective value for each theta, solved with fixed theta values.
 
@@ -2484,16 +2513,14 @@ class Estimator:
             the experiment models are used.
         initialize_parmest_model: bool, optional
             Deprecated. Default is False.
-        separate_experiments: bool, optional
-            If True, solve each experiment separately instead of all
-            experiments together. Default is False.
 
         Returns
         -------
         obj_at_theta: pd.DataFrame
-            One row per theta with columns theta_names and ``obj``. ``obj`` is
-            NaN unless every experiment solves to optimality, see
-            experiment_results_at_theta for the status of each experiment.
+            One row per theta with columns theta_names and ``obj``, the
+            objective that theta_est minimizes. ``obj`` is NaN unless every
+            experiment solves to optimality; see experiment_results_at_theta
+            for the status of each experiment.
         """
 
         if self.pest_deprecated is not None:
@@ -2510,19 +2537,9 @@ class Estimator:
                 version="6.10.1",
             )
 
-        experiment_results = self.experiment_results_at_theta(
-            theta_values, separate_experiments=separate_experiments
+        _, obj_at_theta = self._results_at_theta(
+            theta_values, separate_experiments=False
         )
-
-        obj_table = experiment_results.pivot(
-            index="theta_index", columns="experiment", values="obj"
-        )
-        theta_table = experiment_results.drop(
-            columns=["experiment", "obj", "solver_termination"]
-        )
-        obj_at_theta = theta_table.groupby("theta_index").first()
-        # skipna=False keeps obj NaN if any experiment is not optimal
-        obj_at_theta["obj"] = obj_table.mean(axis=1, skipna=False)
 
         num_failed = int(obj_at_theta["obj"].isna().sum())
         if num_failed > 0:
@@ -2532,7 +2549,7 @@ class Estimator:
                 "experiment_results_at_theta for the solver termination of each "
                 "experiment."
             )
-        return obj_at_theta.reset_index(drop=True)
+        return obj_at_theta
 
     def likelihood_ratio_test(
         self, obj_at_theta, obj_value, alphas, return_thresholds=False
