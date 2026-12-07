@@ -3171,7 +3171,7 @@ def add_decision_rule_constraints(model_data):
             # associated monomial with respect to the uncertain params
             dr_var_to_exponent_map[dr_var] = len(param_combo)
 
-            # faciliate later extraction of decision rule var values
+            # facilitate later extraction of decision rule var values
             dr_var_to_param_combo_map[dr_var] = param_combo
 
         # declare constraint on model
