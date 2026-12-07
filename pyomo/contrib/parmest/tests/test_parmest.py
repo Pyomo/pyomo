@@ -1732,10 +1732,9 @@ class TestRegularizationCore(unittest.TestCase):
             regularization_weight=1.0,
         )
 
-        # Both experiments fit exactly at theta = (0, 1), so the objective is
-        # the prior term alone, with the 1/2 of SSE, counted once and averaged
-        # over S = 2: (0 + 0 + 0.5 * 2 * 1**2) / 2 = 0.5. (Counting it once
-        # per experiment would give (1 + 1) / 2 = 1.)
+        # Zero residuals, so the objective is the prior alone, counted once
+        # and averaged over 2 experiments: 0.5 * 2 / 2 = 0.5 (1.0 if counted
+        # per experiment)
         obj_val = self._obj_at_theta(pest, 0.0, 1.0)
         self.assertAlmostEqual(obj_val, 0.5)
 
@@ -2302,35 +2301,10 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
     def _cov_array(self, cov):
         return cov.loc[self.theta_names, self.theta_names].values
 
-    def test_split_invariance(self):
-        # The same data as 1, 2, 3 or 6 experiments gives the same estimate
-        # and covariance
-        results = {}
-        for n_split in [1, 2, 3, 6]:
-            pest = self._estimator(self._exp_list(n_split))
-            _, theta = pest.theta_est()
-            cov = pest.cov_est()
-            results[n_split] = (self._theta_array(theta), self._cov_array(cov))
-
-        theta_1, cov_1 = results[1]
-        for n_split in [2, 3, 6]:
-            theta_s, cov_s = results[n_split]
-            np.testing.assert_allclose(theta_s, theta_1, rtol=1e-6, atol=1e-8)
-            np.testing.assert_allclose(cov_s, cov_1, rtol=1e-5, atol=1e-10)
-
-    def test_split_invariance_sse(self):
-        # The estimate with the unweighted SSE objective is also invariant
-        estimates = []
-        for n_split in [1, 2, 6]:
-            pest = self._estimator(self._exp_list(n_split), obj_function="SSE")
-            _, theta = pest.theta_est()
-            estimates.append(self._theta_array(theta))
-        for est in estimates[1:]:
-            np.testing.assert_allclose(est, estimates[0], rtol=1e-6, atol=1e-8)
-
     def test_linear_gaussian_closed_form_posterior(self):
+        # Every split of the same data gives the closed-form posterior
         theta_expected, V_expected = self._closed_form()
-        for n_split in [1, 3]:
+        for n_split in [1, 2, 3, 6]:
             pest = self._estimator(self._exp_list(n_split))
             obj, theta = pest.theta_est()
             cov = pest.cov_est(method="finite_difference")
@@ -2353,8 +2327,7 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
 
     @unittest.skipUnless(pynumero_ASL_available, "test requires libpynumero_ASL")
     def test_reduced_hessian_matches_closed_form_posterior(self):
-        # Before the prior was counted once, the reduced Hessian covariance
-        # was (sum_k M_k + S w M0)^-1
+        # A prior counted per experiment would give (sum_k M_k + S w M0)^-1
         _, V_expected = self._closed_form()
         for n_split in [1, 2, 3]:
             pest = self._estimator(self._exp_list(n_split))
@@ -2394,65 +2367,35 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
             )
 
     def test_single_experiment_unchanged(self):
-        # With S = 1 the combined objective is the single-experiment
-        # regularized objective built by L2_regularized_objective, as before
-        exp = LinearGaussianExperiment(self.x, self.y, self.sigma)
-        pest = self._estimator([exp])
-        obj, theta = pest.theta_est()
+        # With one experiment the result equals L2_regularized_objective's
+        for obj_name, obj_function in [
+            ("SSE_weighted", parmest.SSE_weighted),
+            ("SSE", parmest.SSE),
+        ]:
+            exp = LinearGaussianExperiment(self.x, self.y, self.sigma)
+            pest = self._estimator([exp], obj_function=obj_name)
+            obj, theta = pest.theta_est()
 
-        m = exp.get_labeled_model().clone()
-        m.obj = pyo.Objective(
-            expr=parmest.L2_regularized_objective(
-                m,
-                prior_FIM=self.prior_fim,
-                theta_ref=self.theta_ref,
-                regularization_weight=self.weight,
-                obj_function=parmest.SSE_weighted,
+            m = exp.get_labeled_model().clone()
+            m.obj = pyo.Objective(
+                expr=parmest.L2_regularized_objective(
+                    m,
+                    prior_FIM=self.prior_fim,
+                    theta_ref=self.theta_ref,
+                    regularization_weight=self.weight,
+                    obj_function=obj_function,
+                )
             )
-        )
-        pyo.SolverFactory("ipopt").solve(m)
+            pyo.SolverFactory("ipopt").solve(m)
 
-        self.assertAlmostEqual(obj, pyo.value(m.obj), places=8)
-        self.assertAlmostEqual(theta["theta0"], pyo.value(m.theta0), places=6)
-        self.assertAlmostEqual(theta["theta1"], pyo.value(m.theta1), places=6)
-
-        theta_expected, V_expected = self._closed_form()
-        np.testing.assert_allclose(
-            self._theta_array(theta), theta_expected, rtol=1e-6, atol=1e-8
-        )
-        np.testing.assert_allclose(
-            self._cov_array(pest.cov_est()), V_expected, rtol=1e-5, atol=1e-10
-        )
-
-    def test_single_experiment_unchanged_sse(self):
-        # With S = 1 and the unweighted SSE objective, the combined objective
-        # is the single-experiment regularized objective built by
-        # L2_regularized_objective, which puts the 1/2 of SSE on the prior too
-        exp = LinearGaussianExperiment(self.x, self.y, self.sigma)
-        pest = self._estimator([exp], obj_function="SSE")
-        obj, theta = pest.theta_est()
-
-        m = exp.get_labeled_model().clone()
-        m.obj = pyo.Objective(
-            expr=parmest.L2_regularized_objective(
-                m,
-                prior_FIM=self.prior_fim,
-                theta_ref=self.theta_ref,
-                regularization_weight=self.weight,
-                obj_function=parmest.SSE,
-            )
-        )
-        pyo.SolverFactory("ipopt").solve(m)
-
-        self.assertAlmostEqual(obj, pyo.value(m.obj), places=8)
-        self.assertAlmostEqual(theta["theta0"], pyo.value(m.theta0), places=6)
-        self.assertAlmostEqual(theta["theta1"], pyo.value(m.theta1), places=6)
+            self.assertAlmostEqual(obj, pyo.value(m.obj), places=8)
+            self.assertAlmostEqual(theta["theta0"], pyo.value(m.theta0), places=6)
+            self.assertAlmostEqual(theta["theta1"], pyo.value(m.theta1), places=6)
 
     def test_sse_matches_closed_form_map(self):
-        # The SSE objective (1/S) [0.5 sum r^2 + 0.5 w delta^T M0 delta] has
-        # the minimizer (X^T X + w M0)^-1 (X^T y + w M0 theta_ref) for every
-        # split of the data. A prior term counted per experiment, or without
-        # the 1/2 that SSE carries, gives a different minimizer.
+        # The SSE estimate is (X^T X + w M0)^-1 (X^T y + w M0 theta_ref) for
+        # every split. A prior counted per experiment, or without the 1/2 of
+        # SSE, gives a different estimate.
         X = np.column_stack([np.ones(len(self.x)), self.x])
         y = np.array(self.y)
         M0 = self.prior_fim.loc[self.theta_names, self.theta_names].values
