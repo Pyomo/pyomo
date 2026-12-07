@@ -23,7 +23,7 @@ import os
 import timeit
 
 from pyomo.common.collections import ComponentMap, ComponentSet
-from pyomo.common.dependencies import numpy as np, scipy as sp
+from pyomo.common.dependencies import scipy as sp
 from pyomo.common.flags import NOTSET
 from pyomo.common.errors import ApplicationError, InvalidValueError
 from pyomo.common.log import Preformatted
