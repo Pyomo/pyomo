@@ -181,7 +181,19 @@ class TestBugs(unittest.TestCase):
         with capture_output() as output:
             pyo.SolverFactory("appsi_highs").solve(m, tee=True, warmstart=True)
         log = output.getvalue()
-        self.assertIn("MIP start solution is feasible, objective value is 25", log)
+        # HiGHS changes output logs frequently.  Older versions
+        # explicitly reported the warmstart objective value, but that
+        # was dropped in 1.16.1.  We will instead look to the first log
+        # line to pull off the incumbent value.
+        #
+        # The result that comes back from the warm start can also change
+        # from version to version (either 25 or 26).  For this test, we
+        # will just check that the warmstart is feasible.
+        self.assertRegex(
+            log,
+            r"MIP start solution is feasible"
+            r"|Assessing feasibility of MIP solution[^\n]*: feasible",
+        )
 
     @unittest.skipUnless(
         opt.version()[:2] >= (1, 11),
@@ -224,7 +236,13 @@ class TestBugs(unittest.TestCase):
         # We just check whether the MIP start solution is feasible, not for an
         # actual objective value, since that depends on how HiGHS completes the
         # partial start.
-        self.assertIn("MIP start solution is feasible", log)
+        self.assertIn("user-supplied values of 1 / 2 discrete variables", log)
+        self.assertRegex(
+            log,
+            r"MIP start solution is feasible"
+            r"|Assessing feasibility of MIP solution[^\n]*: feasible"
+            r"|Presolve: Optimal",
+        )
 
     def test_node_limit_term_cond(self):
         opt = Highs()
