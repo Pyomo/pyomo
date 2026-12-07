@@ -30,7 +30,7 @@ class ROSolveResults:
         Final objective function value to report.
     pyros_termination_condition : pyrosTerminationCondition, optional
         PyROS-specific termination condition.
-    decision_rule : DecisionRule, optional
+    decision_rule : PolynomialDecisionRule, optional
         Final decision rule (i.e., recourse policy) found by the
         PyROS solver.
     worst_case_param_vals : ComponentMap, optional
@@ -56,7 +56,7 @@ class ROSolveResults:
         the value of the worst-case objective function is reported.
     pyros_termination_condition : pyrosTerminationCondition
         Indicator of the manner of termination.
-    decision_rule : DecisionRule or None
+    decision_rule : PolynomialDecisionRule or None
         Final decision rule (i.e., recourse policy) found by the
         PyROS solver.
         If no decision rule is found, then this attribute is set to None.
