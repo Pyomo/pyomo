@@ -2438,6 +2438,24 @@ class TestCountTotalExperiments(unittest.TestCase):
         self.assertAlmostEqual(theta["theta"], theta_hat, places=6)
         self.assertAlmostEqual(cov.loc["theta", "theta"], var_expected, places=6)
 
+    @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
+    @unittest.skipIf(not pynumero_ASL_available, "pynumero_ASL is not available")
+    def test_cov_est_multi_output_reduced_hessian_matches_linear_regression(self):
+        # The reduced-Hessian path uses the same residual count n as the
+        # finite-difference path, so it gives the same exact answer
+        data = [(1.0, 2.0), (2.0, 4.5), (3.0, 4.0)]
+        pest = _build_estimator(data, include_second_output=True)
+        pest.theta_est()
+        cov = pest.cov_est(method="reduced_hessian")
+
+        J = np.array([1.0, 2.0] * len(data))
+        b = np.array([v for x, y in data for v in (y - x, 2.0 * y - x)])
+        theta_hat = (J @ b) / (J @ J)
+        rss = np.sum((b - J * theta_hat) ** 2)
+        var_expected = rss / (len(b) - 1) / (J @ J)
+
+        self.assertAlmostEqual(cov.loc["theta", "theta"], var_expected, places=6)
+
     def test_count_total_experiments_rejects_mismatched_output_lengths(self):
         exp_list = [
             IndexedOutputExperiment(
