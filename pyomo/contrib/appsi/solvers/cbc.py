@@ -110,7 +110,7 @@ class Cbc(PersistentSolver):
                 "Assuming development build newer than any release."
             )
             return (float('inf'),) * 3
-        else:        
+        else:
             version = version_line.split(':')[1]
             version = version.strip()
             version = tuple(int(i) for i in version.split('.'))
