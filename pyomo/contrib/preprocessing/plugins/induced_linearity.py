@@ -281,6 +281,9 @@ def _process_bilinear_constraints(block, v1, v2, var_values, bilinear_constrs):
         return blk.v_increment[val] <= v2.ub * blk.x_active[val]
 
     blk.select_one_value = Constraint(expr=summation(blk.x_active) == 1)
+    blk.link_v1 = Constraint(
+        expr=v1 == sum(val * blk.x_active[val] for val in blk.valid_values)
+    )
     # Categorize as case 1 or case 2
     for bilinear_constr in bilinear_constrs:
         # repn = generate_standard_repn(bilinear_constr.body)
