@@ -7,6 +7,7 @@
 # software.  This software is distributed under the 3-clause BSD License.
 # ____________________________________________________________________________________
 
+import collections
 import copy
 import itertools
 import logging
@@ -6806,3 +6807,26 @@ c : Size=3, Index=CHOICES, Active=True
         self.assertEqual(list(problem.E[1]), [5, 4])
         self.assertEqual(list(problem.F[(1, 2, 3)]), [(1, 2), (7, 8)])
         self.assertEqual(list(problem.F[(4, 5, 6)]), [(7, 8)])
+
+    def test_issue_3627(self):
+        # dict and its key / item views are insertion ordered, so implicit
+        # index sets created from them should be ordered (like list / tuple)
+        # and iterate in insertion order
+        data = {3: 'c', 1: 'a', 2: 'b'}
+        for idx, expected in (
+            (data, [3, 1, 2]),
+            (data.keys(), [3, 1, 2]),
+            (data.items(), [(3, 'c'), (1, 'a'), (2, 'b')]),
+            (collections.OrderedDict(data).keys(), [3, 1, 2]),
+        ):
+            m = ConcreteModel()
+            m.x = Var(idx)
+            self.assertTrue(m.x.index_set().isordered())
+            self.assertEqual(list(m.x.index_set()), expected)
+            self.assertEqual(list(m.x.keys()), expected)
+            self.assertEqual(m.x.index_set().at(1), expected[0])
+
+        # sets are still (fundamentally) unordered
+        m = ConcreteModel()
+        m.x = Var({3, 1, 2})
+        self.assertFalse(m.x.index_set().isordered())
