@@ -89,14 +89,16 @@ the data and :class:`~pyomo.contrib.parmest.experiment.Experiment` class from th
     ... )
     >>> list(results.columns)
     ['asymptote', 'rate_constant', 'converged_asymptote', 'converged_rate_constant',
-     'final_objective', 'solver_termination', 'solve_time']
+     'final_objective', 'solver_termination', 'initialization_termination', 'solve_time']
 
 ``results`` is a Pandas DataFrame with one row per start and these columns:
 
 * one column per parameter (e.g., ``asymptote``) with its starting value,
 * ``converged_<name>`` with the converged value of each parameter,
 * ``final_objective`` with the objective value at the converged parameters,
-* ``solver_termination`` with the solver termination condition, and
+* ``solver_termination`` with the solver termination condition,
+* ``initialization_termination`` with the termination condition of the state initialization at the starting
+  values (``None`` if ``initialize_states=False``), and
 * ``solve_time`` with the time in seconds taken by the start.
 
 The converged values and objective are missing (NaN) for a start that did not terminate optimally. Comparing
