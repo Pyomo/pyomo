@@ -746,15 +746,41 @@ def compute_covariance_matrix(
         # the prior information is added with the same scaling for both
         FIM += expanded_prior_FIM * regularization_weight
 
-    # calculate the covariance matrix
-    try:
-        cov = np.linalg.inv(FIM)
-    except np.linalg.LinAlgError:
-        cov = np.linalg.pinv(FIM)
-        logger.warning("The FIM is singular. Using pseudo-inverse instead.")
+    # A numerically singular FIM has no meaningful inverse, so test its rank
+    # first, on the FIM scaled to a unit diagonal (D F D, D = diag(F_ii^-1/2)),
+    # which does not depend on the parameters' units (see covariance.rst).
+    # A parameter with no information (F_ii = 0) keeps scale 0: singular.
+    fim_diag = np.diag(FIM)
+    scale = np.zeros(len(fim_diag))
+    informative = fim_diag > 0
+    scale[informative] = 1.0 / np.sqrt(fim_diag[informative])
+    scaled_FIM = FIM * np.outer(scale, scale)
+    rank = np.linalg.matrix_rank(scaled_FIM)
+    if rank < FIM.shape[0]:
+        eigen_values, eigen_vectors = np.linalg.eigh(scaled_FIM)
+        null_direction = eigen_vectors[:, 0]
+        loadings = ", ".join(
+            f"{name} ({weight:.3g})"
+            for name, weight in zip(theta_vals.keys(), null_direction)
+            if abs(weight) > 1e-3
+        )
+        raise RuntimeError(
+            f"The FIM is singular (rank {rank} of {FIM.shape[0]}), so the "
+            f"covariance matrix is not defined: the data do not determine all "
+            f"parameters. The direction with the smallest eigenvalue "
+            f"({eigen_values[0]:.3g}, of the FIM scaled to a unit diagonal) "
+            f"involves: {loadings}. Consider fixing or "
+            f"reparameterizing these parameters, collecting more informative "
+            f"data, or adding prior information (regularization='L2')."
+        )
 
-    # check if the covariance matrix is positive semi-definite
-    eigen_values = np.linalg.eigvalsh(cov)
+    # cov = D (D F D)^-1 D, which avoids inverting a badly scaled F
+    scaled_cov = np.linalg.inv(scaled_FIM)
+    cov = scaled_cov * np.outer(scale, scale)
+
+    # Positive semi-definite check on the scaled matrix, so its tolerance does
+    # not depend on the units either
+    eigen_values = np.linalg.eigvalsh(scaled_cov)
     if any(eig_val < -1e-10 for eig_val in eigen_values):
         logger.warning("The covariance matrix is not positive semi-definite.")
 
