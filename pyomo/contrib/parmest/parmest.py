@@ -1601,9 +1601,6 @@ class Estimator:
 
         # Same theta names as _Q_opt uses
         theta_names = list(self._expanded_theta_info(parmest_model)[0])
-        # E.g., an indexed theta and one of its elements both labeled
-        if len(theta_names) != len(set(theta_names)):
-            raise ValueError(f"Duplicate theta names are not allowed: {theta_names}")
         lower_bounds = []
         upper_bounds = []
         for name in theta_names:
@@ -1635,11 +1632,7 @@ class Estimator:
             )
 
         if user_supplied_vals is not None:
-            if multistart_sampling_method is not None:
-                logger.warning(
-                    "multistart_sampling_method is ignored when "
-                    "user_supplied_vals is given."
-                )
+            # multistart_sampling_method is not used with user_supplied_vals
             if isinstance(user_supplied_vals, dict):
                 # Check the names before converting or counting the values
                 self._normalize_theta_dataframe(
@@ -2514,9 +2507,8 @@ class Estimator:
             Number of starts to sample. Not used with user_supplied_vals.
             Default is 20.
         multistart_sampling_method: str or MultistartSamplingMethod, optional
-            "uniform_random", "latin_hypercube" or "sobol_sampling". Ignored,
-            with a warning, if user_supplied_vals is given. Default is None
-            (uniform_random).
+            "uniform_random", "latin_hypercube" or "sobol_sampling". Not used
+            with user_supplied_vals. Default is None (uniform_random).
         user_supplied_vals: dict or pd.DataFrame, optional
             Starting values keyed by theta name, e.g.,
             ``{"asymptote": [10, 20], "rate_constant": [0.1, 0.5]}``.
