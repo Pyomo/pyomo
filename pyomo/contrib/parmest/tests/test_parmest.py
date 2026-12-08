@@ -938,6 +938,47 @@ class TestRooneyBiegler(unittest.TestCase):
             self.assertFalse(block.Total_Cost_Objective.active)
         self.assertTrue(model.Obj.active)
 
+    def test_multistart_initialization_failure_keeps_experiment_values(self):
+        # y cannot exceed 25, so no states are consistent with asymptote = 90
+        # (y is at least 35 at every hour). The initialization fails, each
+        # block keeps the Experiment's values, and the start is still solved.
+        class BoundedOutputExperiment(RooneyBieglerExperiment):
+            def create_model(self):
+                super().create_model()
+                self.model.y.setub(25.0)
+
+        pest = self._estimator(experiment_class=BoundedOutputExperiment)
+        model = pest._create_scenario_blocks(
+            theta_vals={"asymptote": 90.0, "rate_constant": 0.5}
+        )
+
+        termination = pest._initialize_scenario_states(model)
+
+        self.assertNotEqual(termination, pyo.TerminationCondition.optimal)
+        for i in range(self.data.shape[0]):
+            block = model.exp_scenarios[i]
+            self.assertAlmostEqual(pyo.value(block.y), self.data.loc[i, "y"])
+            # theta keeps the start value and is free again for the estimation
+            self.assertAlmostEqual(pyo.value(block.asymptote), 90.0)
+            self.assertFalse(block.asymptote.fixed)
+
+        # theta_est_multistart records the failed initialization and warns once
+        log = io.StringIO()
+        with LoggingIntercept(log, "pyomo.contrib.parmest", logging.WARNING):
+            result, best_theta, _ = pest.theta_est_multistart(
+                user_supplied_vals={
+                    "asymptote": [20.0, 90.0],
+                    "rate_constant": [0.5, 0.5],
+                }
+            )
+        self.assertEqual(result.loc[0, "initialization_termination"], "optimal")
+        self.assertNotEqual(result.loc[1, "initialization_termination"], "optimal")
+        self.assertIn(
+            "State initialization did not terminate optimally for 1 of 2 starts",
+            log.getvalue(),
+        )
+        self.assertAlmostEqual(best_theta["asymptote"], 19.1426, places=3)
+
     def test_multistart_best_start_is_kept(self):
         # The Rooney-Biegler SSE has one minimum within the bounds, so this
         # test uses the sine model, which has several
@@ -1014,6 +1055,9 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertTrue(multistart_result["final_objective"][:2].isna().all())
         self.assertTrue(multistart_result["converged_asymptote"][:2].isna().all())
         self.assertIn("Start 1 raised an exception: solver failed", log.getvalue())
+        # Neither failed start ran the initialization, so neither counts as an
+        # initialization failure
+        self.assertNotIn("State initialization", log.getvalue())
         self.assertAlmostEqual(best_theta["asymptote"], 19.1426, places=3)
         self.assertAlmostEqual(
             best_obj, multistart_result.loc[2, "final_objective"], places=12

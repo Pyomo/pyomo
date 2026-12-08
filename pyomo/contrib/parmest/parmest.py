@@ -2840,8 +2840,10 @@ class Estimator:
 
         if initialize_states:
             init_status = multistart_result["initialization_termination"]
+            # None means the initialization did not run (e.g., the start
+            # raised before it), which is not an initialization failure
             n_init_failed = int(
-                ((init_status != "") & (init_status != "optimal")).sum()
+                (init_status.notna() & (init_status != "optimal")).sum()
             )
             if n_init_failed > 0:
                 logger.warning(
