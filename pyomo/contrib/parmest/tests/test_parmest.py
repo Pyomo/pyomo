@@ -19,10 +19,17 @@ import pyomo.contrib.parmest.graphics as graphics
 import pyomo.contrib.parmest as parmestbase
 import pyomo.environ as pyo
 import pyomo.dae as dae
+import io
+import logging
 
 from pyomo.common.dependencies import numpy as np, pandas as pd, scipy, matplotlib
 from pyomo.common.fileutils import this_file_dir
+from pyomo.common.log import LoggingIntercept
+from pyomo.common.tempfiles import TempfileManager
 from pyomo.contrib.parmest.experiment import Experiment
+from pyomo.contrib.parmest.examples.rooney_biegler.rooney_biegler import (
+    RooneyBieglerExperiment,
+)
 from pyomo.contrib.pynumero.asl import AmplInterface
 
 ipopt_available = pyo.SolverFactory("ipopt").available()
@@ -286,6 +293,106 @@ class TestParmestCovEst(unittest.TestCase):
                     cov = self.pest.cov_est(method=cov_method)
 
 
+class SineExperiment(Experiment):
+    """
+    One point of y = sin(k x). Unlike the Rooney-Biegler example, the SSE has
+    several local minima in k, so the multistart tests use it to check that
+    the best start is kept.
+    """
+
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+        self.model = None
+
+    def create_model(self):
+        m = pyo.ConcreteModel()
+        m.k = pyo.Var(initialize=1.0, bounds=(0.1, 10.0))
+        m.k.fix()
+        m.y_hat = pyo.Var(initialize=0.0)
+        m.y_hat_link = pyo.Constraint(expr=m.y_hat == pyo.sin(m.k * self.x))
+        self.model = m
+
+    def label_model(self):
+        m = self.model
+        m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+        m.experiment_outputs.update([(m.y_hat, self.y)])
+        m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+        m.unknown_parameters.update([(m.k, pyo.ComponentUID(m.k))])
+        m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+        m.measurement_error.update([(m.y_hat, None)])
+
+    def get_labeled_model(self):
+        if self.model is None:
+            self.create_model()
+            self.label_model()
+        return self.model
+
+
+def _build_sine_estimator(noise=0.02):
+    # Synthetic data from k = 2 with Gaussian noise of standard deviation
+    # noise. A start at k = 6 converges to a worse local minimum near k = 6.2.
+    xs = np.linspace(0.2, 3.0, 8)
+    ys = np.sin(2.0 * xs) + noise * np.random.default_rng(0).standard_normal(8)
+    exp_list = [SineExperiment(x, float(y)) for x, y in zip(xs, ys)]
+    return parmest.Estimator(exp_list, obj_function="SSE")
+
+
+class _FailingStartsEstimator(parmest.Estimator):
+    """
+    Estimator whose solve fails for chosen starts: a non-optimal termination
+    for starts in nonoptimal_starts and an exception for starts in
+    exception_starts (keyed by the "asymptote" start value).
+    """
+
+    nonoptimal_starts = ()
+    exception_starts = ()
+
+    def _Q_opt(self, theta_vals=None, **kwargs):
+        if theta_vals["asymptote"] in self.nonoptimal_starts:
+            return None, None, pyo.TerminationCondition.maxIterations
+        if theta_vals["asymptote"] in self.exception_starts:
+            raise RuntimeError("solver failed")
+        return super()._Q_opt(theta_vals=theta_vals, **kwargs)
+
+
+class _InitRecordingEstimator(parmest.Estimator):
+    """
+    Estimator that records the initial theta values of each profile solve and
+    the number of theta_est_multistart calls.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.profile_theta_inits = []
+        self.n_multistart_calls = 0
+
+    def theta_est_multistart(self, *args, **kwargs):
+        self.n_multistart_calls += 1
+        return super().theta_est_multistart(*args, **kwargs)
+
+    def _Q_opt(self, *args, **kwargs):
+        if kwargs.get("fixed_theta_values"):
+            self.profile_theta_inits.append(dict(kwargs["theta_vals"]))
+        return super()._Q_opt(*args, **kwargs)
+
+
+def _rooney_biegler_profiled_rate_constant(data, asymptote):
+    """
+    Rate constant that minimizes the sum of squared residuals of the
+    Rooney-Biegler model with the asymptote fixed, found with scipy
+    (independently of parmest).
+    """
+    t = data["hour"].to_numpy(float)
+    y = data["y"].to_numpy(float)
+    return scipy.optimize.minimize_scalar(
+        lambda b: np.sum((y - asymptote * (1 - np.exp(-b * t))) ** 2),
+        bounds=(0.0, 10.0),
+        method="bounded",
+        options={"xatol": 1e-10},
+    ).x
+
+
 @unittest.skipIf(
     not parmest.parmest_available,
     "Cannot test parmest: required dependencies are missing",
@@ -325,6 +432,27 @@ class TestRooneyBiegler(unittest.TestCase):
         self.pest = parmest.Estimator(
             exp_list, obj_function=SSE, solver_options=solver_options, tee=True
         )
+
+    def _estimator(
+        self,
+        estimator_class=parmest.Estimator,
+        experiment_class=RooneyBieglerExperiment,
+        data=None,
+        measure_error=None,
+        obj_function="SSE",
+        **kwargs,
+    ):
+        """
+        Estimator for the Rooney-Biegler data (self.data by default), with
+        the built-in SSE objective by default
+        """
+        if data is None:
+            data = self.data
+        exp_list = [
+            experiment_class(data.loc[i, :], measure_error=measure_error)
+            for i in range(data.shape[0])
+        ]
+        return estimator_class(exp_list, obj_function=obj_function, **kwargs)
 
     def test_custom_covariance_exception(self):
         """
@@ -622,6 +750,934 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertAlmostEqual(cov[1, 0], -0.4322, places=2)  # -0.4322 from paper
         self.assertAlmostEqual(cov[1, 1], 0.04124, places=2)  # 0.04124 from paper
 
+    # Multistart (theta_est_multistart)
+
+    def test_multistart_sampling(self):
+        pest = self._estimator()
+        for method in parmest.MultistartSamplingMethod:
+            theta_starts = pest._generate_initial_theta(
+                seed=4, n_starts=8, multistart_sampling_method=method
+            )
+            self.assertEqual(list(theta_starts.columns), ["asymptote", "rate_constant"])
+            self.assertEqual(len(theta_starts), 8)
+            # Starts are within the model bounds
+            self.assertTrue(theta_starts["asymptote"].between(0.1, 100.0).all())
+            self.assertTrue(theta_starts["rate_constant"].between(0.0, 10.0).all())
+            # A different seed gives different starts
+            other_seed = pest._generate_initial_theta(
+                seed=5, n_starts=8, multistart_sampling_method=method
+            )
+            self.assertFalse(theta_starts.equals(other_seed))
+
+    def test_multistart_invalid_sampling_arguments_raise(self):
+        pest = self._estimator()
+        with self.assertRaisesRegex(
+            ValueError,
+            r"Invalid multistart_sampling_method: 'bad_method'\. Choose from: "
+            r"\['uniform_random', 'latin_hypercube', 'sobol_sampling'\]\.",
+        ):
+            pest._generate_initial_theta(
+                seed=1, n_starts=2, multistart_sampling_method="bad_method"
+            )
+        # numpy integers are counts, but floats and bools are not
+        self.assertEqual(
+            len(pest._generate_initial_theta(seed=1, n_starts=np.int64(3))), 3
+        )
+        for n_starts in (2.0, True):
+            with self.assertRaisesRegex(TypeError, r"n_starts must be an integer\."):
+                pest._generate_initial_theta(seed=1, n_starts=n_starts)
+        with self.assertRaisesRegex(
+            ValueError, r"n_starts must be greater than zero\."
+        ):
+            pest._generate_initial_theta(seed=1, n_starts=0)
+
+    def test_multistart_invalid_bounds_raises(self):
+        class InvalidBoundsExperiment(RooneyBieglerExperiment):
+            def create_model(self):
+                super().create_model()
+                self.model.asymptote.setlb(2.0)
+                self.model.asymptote.setub(1.0)
+
+        pest = self._estimator(experiment_class=InvalidBoundsExperiment)
+        with self.assertRaisesRegex(
+            ValueError,
+            r"Each lower bound must be less than or equal to the corresponding "
+            r"upper bound\.",
+        ):
+            pest._generate_initial_theta(seed=1, n_starts=2)
+
+    def test_multistart_equal_bounds_warns(self):
+        class EqualBoundsExperiment(RooneyBieglerExperiment):
+            def create_model(self):
+                super().create_model()
+                self.model.rate_constant.setlb(0.5)
+                self.model.rate_constant.setub(0.5)
+
+        pest = self._estimator(experiment_class=EqualBoundsExperiment)
+        with self.assertLogs(parmest.logger.name, level="WARNING") as logs:
+            theta_starts = pest._generate_initial_theta(seed=1, n_starts=2)
+        self.assertEqual(
+            logs.output,
+            [
+                f"WARNING:{parmest.logger.name}:Theta ['rate_constant'] has equal "
+                "lower and upper bounds. Fix it instead of estimating it, or widen "
+                "its bounds."
+            ],
+        )
+        self.assertEqual(theta_starts["rate_constant"].tolist(), [0.5, 0.5])
+
+    def test_multistart_user_supplied_vals_invalid_raise(self):
+        pest = self._estimator()
+        with self.assertRaisesRegex(
+            ValueError,
+            r"Provided theta values \['asymptote', 'extra'\] do not match "
+            r"expected theta names \['asymptote', 'rate_constant'\]\.",
+        ):
+            pest.theta_est_multistart(
+                user_supplied_vals=pd.DataFrame(
+                    [[20.0, 0.5]], columns=["asymptote", "extra"]
+                )
+            )
+        with self.assertRaisesRegex(
+            TypeError, r"user_supplied_vals must be a dict or a pandas DataFrame\."
+        ):
+            pest._generate_initial_theta(user_supplied_vals=[[20.0, 0.5]])
+        with self.assertRaisesRegex(
+            ValueError, r"user_supplied_vals must contain at least one starting value\."
+        ):
+            pest._generate_initial_theta(
+                user_supplied_vals={"asymptote": [], "rate_constant": []}
+            )
+        # asymptote bounds are (0.1, 100)
+        for vals in ([150.0], [np.nan], [np.inf]):
+            with self.assertRaisesRegex(
+                ValueError,
+                r"user_supplied_vals must be finite and within the theta bounds\.",
+            ):
+                pest._generate_initial_theta(
+                    user_supplied_vals={"asymptote": vals, "rate_constant": [0.5]}
+                )
+
+    def test_multistart_user_supplied_dict_unequal_lengths_raises(self):
+        pest = self._estimator()
+        with self.assertRaisesRegex(
+            ValueError,
+            r"Each theta in user_supplied_vals must have the same number of "
+            r"starting values\.",
+        ):
+            pest._generate_initial_theta(
+                user_supplied_vals={"asymptote": [20.0, 10.0], "rate_constant": [0.5]}
+            )
+        # The names are checked before the lengths
+        with self.assertRaisesRegex(ValueError, r"do not match expected theta names"):
+            pest._generate_initial_theta(
+                user_supplied_vals={"asymptote": [20.0, 10.0], "rate": [0.5]}
+            )
+
+    def test_multistart_user_supplied_dataframe_index_is_reset(self):
+        # Results are filled by row position, so the user's index is dropped
+        pest = self._estimator()
+        starts = pd.DataFrame(
+            {"asymptote": [5.0, 90.0], "rate_constant": [0.1, 8.0]},
+            index=["first", "second"],
+        )
+        theta_starts = pest._generate_initial_theta(user_supplied_vals=starts)
+        self.assertEqual(list(theta_starts.index), [0, 1])
+        self.assertEqual(theta_starts["asymptote"].tolist(), [5.0, 90.0])
+
+    def test_multistart_user_supplied_starts(self):
+        pest = self._estimator()
+        starts = pd.DataFrame({"asymptote": [5.0, 90.0], "rate_constant": [0.1, 8.0]})
+        result, best_theta, best_obj = pest.theta_est_multistart(
+            user_supplied_vals=starts
+        )
+        # The starts are kept as supplied
+        pd.testing.assert_frame_equal(result[["asymptote", "rate_constant"]], starts)
+        self.assertEqual(list(result["initialization_termination"]), ["optimal"] * 2)
+        # Both starts reach the paper estimate (no state leaks between starts)
+        for i in range(2):
+            self.assertAlmostEqual(result.loc[i, "converged_asymptote"], 19.1426, 3)
+            self.assertAlmostEqual(result.loc[i, "converged_rate_constant"], 0.5311, 3)
+        self.assertAlmostEqual(best_obj, 2.1658556, places=6)
+        self.assertEqual(pest.estimated_theta, best_theta)
+
+        # Without the state initialization, the column is not filled and the
+        # starts reach the same estimate
+        result_off, _, _ = pest.theta_est_multistart(
+            user_supplied_vals=starts, initialize_states=False
+        )
+        self.assertEqual(list(result_off["initialization_termination"]), [None] * 2)
+        np.testing.assert_allclose(
+            result_off["converged_asymptote"], result["converged_asymptote"], rtol=1e-6
+        )
+
+    def test_multistart_initialize_states_at_start_theta(self):
+        # Each Experiment builds y at the measured value; after the
+        # initialization y must be consistent with the start theta instead
+        pest = self._estimator()
+        model = pest._create_scenario_blocks(
+            theta_vals={"asymptote": 20.0, "rate_constant": 0.3}
+        )
+        for i in range(self.data.shape[0]):
+            self.assertAlmostEqual(
+                pyo.value(model.exp_scenarios[i].y), self.data.loc[i, "y"]
+            )
+
+        termination = pest._initialize_scenario_states(model)
+
+        self.assertEqual(termination, pyo.TerminationCondition.optimal)
+        for i in range(self.data.shape[0]):
+            block = model.exp_scenarios[i]
+            hour = self.data.loc[i, "hour"]
+            self.assertAlmostEqual(
+                pyo.value(block.y), 20.0 * (1 - np.exp(-0.3 * hour)), places=6
+            )
+            # theta keeps its value and is free again for the estimation
+            self.assertAlmostEqual(pyo.value(block.asymptote), 20.0)
+            self.assertFalse(block.asymptote.fixed)
+            self.assertFalse(block.Total_Cost_Objective.active)
+        self.assertTrue(model.Obj.active)
+
+    def test_multistart_initialization_failure_keeps_experiment_values(self):
+        # y cannot exceed 25, so no states are consistent with asymptote = 90
+        # (y is at least 35 at every hour). The initialization fails, each
+        # block keeps the Experiment's values, and the start is still solved.
+        class BoundedOutputExperiment(RooneyBieglerExperiment):
+            def create_model(self):
+                super().create_model()
+                self.model.y.setub(25.0)
+
+        pest = self._estimator(experiment_class=BoundedOutputExperiment)
+        model = pest._create_scenario_blocks(
+            theta_vals={"asymptote": 90.0, "rate_constant": 0.5}
+        )
+
+        termination = pest._initialize_scenario_states(model)
+
+        self.assertNotEqual(termination, pyo.TerminationCondition.optimal)
+        for i in range(self.data.shape[0]):
+            block = model.exp_scenarios[i]
+            self.assertAlmostEqual(pyo.value(block.y), self.data.loc[i, "y"])
+            # theta keeps the start value and is free again for the estimation
+            self.assertAlmostEqual(pyo.value(block.asymptote), 90.0)
+            self.assertFalse(block.asymptote.fixed)
+
+        # theta_est_multistart records the failed initialization and warns once
+        log = io.StringIO()
+        with LoggingIntercept(log, "pyomo.contrib.parmest", logging.WARNING):
+            result, best_theta, _ = pest.theta_est_multistart(
+                user_supplied_vals={
+                    "asymptote": [20.0, 90.0],
+                    "rate_constant": [0.5, 0.5],
+                }
+            )
+        self.assertEqual(result.loc[0, "initialization_termination"], "optimal")
+        self.assertNotEqual(result.loc[1, "initialization_termination"], "optimal")
+        self.assertIn(
+            "State initialization did not terminate optimally for 1 of 2 starts",
+            log.getvalue(),
+        )
+        self.assertAlmostEqual(best_theta["asymptote"], 19.1426, places=3)
+
+    def test_multistart_best_start_is_kept(self):
+        # The Rooney-Biegler SSE has one minimum within the bounds, so this
+        # test uses the sine model, which has several
+        pest = _build_sine_estimator()
+        # Best start first, so leftover state from the last solve is detected
+        starts = pd.DataFrame({"k": [2.3, 6.0]})
+        multistart_result, best_theta, best_obj = pest.theta_est_multistart(
+            user_supplied_vals=starts
+        )
+        self.assertAlmostEqual(multistart_result.loc[1, "converged_k"], 6.18, places=1)
+        self.assertAlmostEqual(best_theta["k"], 2.0, delta=0.01)
+        self.assertLess(best_obj, multistart_result.loc[1, "final_objective"])
+        # The best start's solution is restored as-is, not solved again.
+        self.assertEqual(pest.estimated_theta, best_theta)
+        self.assertEqual(pest.obj_value, best_obj)
+        self.assertEqual(
+            pyo.value(pest.ef_instance.parmest_theta["k"]), best_theta["k"]
+        )
+        # cov_est must match a run whose only start is the best one.
+        # reduced_hessian uses ef_instance; finite_difference uses
+        # estimated_theta.
+        ref = _build_sine_estimator()
+        ref.theta_est_multistart(user_supplied_vals=pd.DataFrame({"k": [2.3]}))
+        methods = ["finite_difference"]
+        if parmest.inverse_reduced_hessian_available:
+            methods.append("reduced_hessian")
+        for method in methods:
+            np.testing.assert_allclose(
+                pest.cov_est(method=method).to_numpy(),
+                ref.cov_est(method=method).to_numpy(),
+                rtol=1e-6,
+                err_msg=method,
+            )
+
+    def test_multistart_file_name_writes_results(self):
+        pest = self._estimator()
+        with TempfileManager.new_context() as tempfiles:
+            file_name = os.path.join(tempfiles.mkdtemp(), "multistart.csv")
+            multistart_result, _, _ = pest.theta_est_multistart(
+                user_supplied_vals={
+                    "asymptote": [10.0, 30.0],
+                    "rate_constant": [0.5, 0.5],
+                },
+                file_name=file_name,
+            )
+            saved = pd.read_csv(file_name)
+        self.assertEqual(list(saved.columns), list(multistart_result.columns))
+        np.testing.assert_allclose(
+            saved["final_objective"], multistart_result["final_objective"]
+        )
+
+    def test_multistart_some_starts_fail(self):
+        # Start 5 is not optimal and start 10 raises, so the best start is the
+        # only optimal one (90), and the failed starts are recorded, not raised
+        pest = self._estimator(estimator_class=_FailingStartsEstimator)
+        pest.nonoptimal_starts = (5.0,)
+        pest.exception_starts = (10.0,)
+        log = io.StringIO()
+        with LoggingIntercept(log, "pyomo.contrib.parmest", logging.WARNING):
+            multistart_result, best_theta, best_obj = pest.theta_est_multistart(
+                user_supplied_vals={
+                    "asymptote": [5.0, 10.0, 90.0],
+                    "rate_constant": [0.5, 0.5, 0.5],
+                }
+            )
+        self.assertEqual(
+            multistart_result["solver_termination"].tolist(),
+            [
+                str(pyo.TerminationCondition.maxIterations),
+                "exception: solver failed",
+                str(pyo.TerminationCondition.optimal),
+            ],
+        )
+        self.assertTrue(multistart_result["final_objective"][:2].isna().all())
+        self.assertTrue(multistart_result["converged_asymptote"][:2].isna().all())
+        self.assertIn("Start 1 raised an exception: solver failed", log.getvalue())
+        # Neither failed start ran the initialization, so neither counts as an
+        # initialization failure
+        self.assertNotIn("State initialization", log.getvalue())
+        self.assertAlmostEqual(best_theta["asymptote"], 19.1426, places=3)
+        self.assertAlmostEqual(
+            best_obj, multistart_result.loc[2, "final_objective"], places=12
+        )
+        self.assertEqual(pest.estimated_theta, best_theta)
+
+    def test_multistart_all_starts_fail_returns_none_and_keeps_state(self):
+        # best_theta is None only when every start fails
+        pest = self._estimator(solver_options={"max_iter": 1})
+        # Earlier state is kept when no start converges
+        pest.estimated_theta = {"asymptote": 1.23, "rate_constant": 4.56}
+        pest.obj_value = 7.89
+        log = io.StringIO()
+        with LoggingIntercept(log, "pyomo.contrib.parmest", logging.WARNING):
+            multistart_result, best_theta, best_obj = pest.theta_est_multistart(
+                n_starts=3, seed=3
+            )
+        self.assertTrue(
+            (
+                multistart_result["solver_termination"]
+                == str(pyo.TerminationCondition.maxIterations)
+            ).all()
+        )
+        self.assertTrue(multistart_result["final_objective"].isna().all())
+        self.assertIsNone(best_theta)
+        self.assertTrue(np.isnan(best_obj))
+        self.assertIn("None of the 3 starts terminated optimally.", log.getvalue())
+        self.assertEqual(
+            pest.estimated_theta, {"asymptote": 1.23, "rate_constant": 4.56}
+        )
+        self.assertEqual(pest.obj_value, 7.89)
+
+    # Profile likelihood (profile_likelihood)
+
+    def test_profile_likelihood_results(self):
+        pest = self._estimator()
+        obj_hat, theta_hat = pest.theta_est()
+        prof, intervals, _, new_obj_hat = pest.profile_likelihood(
+            "asymptote",
+            alphas=[0.9, 0.95],
+            grid=[22.0, 16.0, 19.0],
+            theta_hat=dict(theta_hat),
+            obj_hat=obj_hat,
+        )
+        self.assertEqual(prof.index.names, ["profiled_theta", "theta_value"])
+        self.assertEqual(
+            list(prof.columns),
+            [
+                "obj",
+                "status",
+                "success",
+                "solve_time",
+                "lr_stat",
+                0.9,
+                0.95,
+                "asymptote",
+                "rate_constant",
+            ],
+        )
+        self.assertEqual(intervals.index.names, ["profiled_theta", "alpha"])
+        self.assertEqual(
+            list(intervals.columns),
+            [
+                "theta_hat",
+                "lower",
+                "upper",
+                "threshold",
+                "lower_bounded",
+                "upper_bounded",
+            ],
+        )
+        self.assertEqual(
+            list(intervals.index), [("asymptote", 0.9), ("asymptote", 0.95)]
+        )
+        # The user grid is sorted, and theta_hat is added to it
+        prof = prof.loc["asymptote"]
+        np.testing.assert_allclose(
+            prof.index, [16.0, 19.0, theta_hat["asymptote"], 22.0]
+        )
+        self.assertTrue(prof["success"].all())
+        # The asymptote is fixed at each grid value, and the rate constant is
+        # re-estimated
+        np.testing.assert_allclose(prof["asymptote"], prof.index)
+        for a, b in prof["rate_constant"].items():
+            self.assertAlmostEqual(
+                b, _rooney_biegler_profiled_rate_constant(self.data, a), places=5
+            )
+        # The baseline is the profile minimum
+        self.assertAlmostEqual(prof["obj"].min(), new_obj_hat, places=8)
+
+    def test_profile_warmstart_neighbor_values_used(self):
+        # theta_hat["rate_constant"] is deliberately off (1.0 instead of
+        # 0.53) so that warm-started initial values are distinguishable from
+        # theta_hat
+        theta_hat = {"asymptote": 19.0, "rate_constant": 1.0}
+        grid = [19.0, 20.0, 21.0]
+
+        pest = self._estimator(estimator_class=_InitRecordingEstimator)
+        prof, _, _, _ = pest.profile_likelihood(
+            "asymptote",
+            grid=grid,
+            theta_hat=theta_hat,
+            obj_hat=10.0,
+            warmstart="neighbor",
+        )
+        inits = pest.profile_theta_inits
+        self.assertEqual([init["asymptote"] for init in inits], grid)
+        # First solve starts from theta_hat; each later solve starts from the
+        # previous converged point
+        self.assertEqual(inits[0]["rate_constant"], 1.0)
+        prof = prof.loc["asymptote"]
+        self.assertAlmostEqual(
+            inits[1]["rate_constant"], prof.loc[19.0, "rate_constant"], places=10
+        )
+        self.assertAlmostEqual(
+            inits[2]["rate_constant"], prof.loc[20.0, "rate_constant"], places=10
+        )
+
+        pest = self._estimator(estimator_class=_InitRecordingEstimator)
+        pest.profile_likelihood(
+            "asymptote", grid=grid, theta_hat=theta_hat, obj_hat=10.0, warmstart="none"
+        )
+        self.assertEqual(
+            [init["rate_constant"] for init in pest.profile_theta_inits],
+            [1.0, 1.0, 1.0],
+        )
+
+    def test_copy_scenario_values_warm_starts_states(self):
+        pest = self._estimator()
+        # Solved model with the asymptote fixed at 20
+        pest._Q_opt(
+            theta_vals={"asymptote": 20.0, "rate_constant": 0.5},
+            fixed_theta_values={"asymptote": 20.0},
+        )
+        source = pest.ef_instance
+        b20 = pyo.value(source.parmest_theta["rate_constant"])
+        # New model for the next grid value; its states are the Experiment's
+        target = pest._create_scenario_blocks(
+            theta_vals={"asymptote": 21.0, "rate_constant": b20},
+            fixed_theta_values={"asymptote": 21.0},
+        )
+
+        pest._copy_scenario_values(source, target)
+
+        hours = self.data["hour"].to_numpy(float)
+        for i, hour in enumerate(hours):
+            block = target.exp_scenarios[i]
+            # free states and thetas come from the previous solution
+            self.assertAlmostEqual(
+                pyo.value(block.y), 20.0 * (1 - np.exp(-b20 * hour)), places=6
+            )
+            self.assertAlmostEqual(pyo.value(block.rate_constant), b20, places=6)
+            # the fixed (profiled) theta keeps the new grid value
+            self.assertEqual(pyo.value(block.asymptote), 21.0)
+            self.assertTrue(block.asymptote.fixed)
+            self.assertAlmostEqual(
+                target._parmest_experiment_theta[i, "asymptote"], 20.0
+            )
+
+        # The initialization then makes the states consistent with 21
+        pest._initialize_scenario_states(target)
+        for i, hour in enumerate(hours):
+            block = target.exp_scenarios[i]
+            self.assertAlmostEqual(
+                pyo.value(block.y), 21.0 * (1 - np.exp(-b20 * hour)), places=6
+            )
+            self.assertFalse(block.rate_constant.fixed)
+
+    def test_profile_initialize_states_same_profile(self):
+        obj_hat, theta_hat = self._estimator().theta_est()
+        kwargs = dict(
+            grid=[16.0, 19.0, 22.0], theta_hat=dict(theta_hat), obj_hat=obj_hat
+        )
+        for warmstart in ("neighbor", "none"):
+            prof_on, _, _, _ = self._estimator().profile_likelihood(
+                "asymptote", warmstart=warmstart, **kwargs
+            )
+            prof_off, _, _, _ = self._estimator().profile_likelihood(
+                "asymptote", warmstart=warmstart, initialize_states=False, **kwargs
+            )
+            np.testing.assert_allclose(
+                prof_on["obj"].to_numpy(), prof_off["obj"].to_numpy(), atol=1e-8
+            )
+            np.testing.assert_allclose(
+                prof_on["rate_constant"].to_numpy(),
+                prof_off["rate_constant"].to_numpy(),
+                atol=1e-6,
+            )
+
+    def test_profile_failure_recorded_continue(self):
+        pest = self._estimator()
+        obj_hat, theta_hat = pest.theta_est()
+        # asymptote = 150 is outside the model bounds (0.1, 100), so that
+        # solve fails while the neighboring grid points still succeed.
+        with LoggingIntercept(level=logging.WARNING) as LOG:
+            prof, _, _, _ = pest.profile_likelihood(
+                "asymptote",
+                grid=[18.0, 150.0, 21.0],
+                theta_hat=dict(theta_hat),
+                obj_hat=obj_hat,
+            )
+        self.assertIn("outside the bounds", LOG.getvalue())
+
+        prof = prof.loc["asymptote"]
+        self.assertEqual(len(prof), 4)
+        self.assertIn("exception", str(prof.loc[150.0, "status"]))
+        self.assertFalse(bool(prof.loc[150.0, "success"]))
+        self.assertTrue(np.isnan(prof.loc[150.0, "obj"]))
+        self.assertTrue(prof.drop(index=150.0)["success"].all())
+
+    def test_profile_nonoptimal_point_records_termination(self):
+        pest = self._estimator(solver_options={"max_iter": 1})
+        # Solves that stop at the iteration limit are recorded with their
+        # termination condition, not as exceptions. theta_hat is off, so one
+        # iteration does not reach the profile optimum.
+        prof, intervals, _, _ = pest.profile_likelihood(
+            "asymptote",
+            grid=[18.0, 21.0],
+            theta_hat={"asymptote": 19.0, "rate_constant": 1.0},
+            obj_hat=2.0,
+        )
+        self.assertEqual(len(prof), 3)
+        self.assertTrue(
+            (prof["status"] == str(pyo.TerminationCondition.maxIterations)).all()
+        )
+        self.assertFalse(prof["success"].any())
+        self.assertTrue(prof["obj"].isna().all())
+        # With every solve failed, no point is in the region and no interval
+        # is bounded
+        self.assertFalse(prof[0.95].any())
+        self.assertTrue(intervals[["lower", "upper"]].isna().all().all())
+        self.assertFalse(intervals["lower_bounded"].any())
+        self.assertFalse(intervals["upper_bounded"].any())
+
+    def test_profile_auto_grid_from_bounds(self):
+        pest = self._estimator()
+        # rate_constant bounds are (0, 10)
+        grid = pest._build_profile_grid(
+            profiled_theta="rate_constant",
+            grid=None,
+            n_grid=5,
+            model=pest._create_parmest_model(0),
+        )
+        self.assertEqual(grid.tolist(), [0.0, 2.5, 5.0, 7.5, 10.0])
+
+    def test_profile_baseline_from_multistart(self):
+        pest = self._estimator(estimator_class=_InitRecordingEstimator)
+        _, _, theta_hat, obj_hat = pest.profile_likelihood(
+            profiled_theta="asymptote",
+            grid=[16.0, 22.0],
+            use_multistart_for_baseline=True,
+            baseline_multistart_kwargs={
+                "n_starts": 3,
+                "multistart_sampling_method": "uniform_random",
+                "seed": 7,
+            },
+        )
+        self.assertEqual(pest.n_multistart_calls, 1)
+        self.assertAlmostEqual(obj_hat, 2.1658556, places=6)
+        self.assertAlmostEqual(theta_hat["asymptote"], 19.1426, places=3)
+
+    def test_profile_given_baseline_does_not_use_multistart(self):
+        pest = self._estimator(estimator_class=_InitRecordingEstimator)
+        obj_hat, theta_hat = pest.theta_est()
+        pest.profile_likelihood(
+            "asymptote",
+            grid=[18.0, 21.0],
+            theta_hat=dict(theta_hat),
+            obj_hat=obj_hat,
+            use_multistart_for_baseline=True,
+        )
+        self.assertEqual(pest.n_multistart_calls, 0)
+
+    @parameterized.expand([("SSE", None), ("SSE_weighted", 0.5)])
+    def test_profile_lr_stat_is_likelihood_ratio(self, obj_function, sigma):
+        pest = self._estimator(obj_function=obj_function, measure_error=sigma)
+        prof, _, theta_hat, _ = pest.profile_likelihood(
+            "asymptote", grid=[16.0, 18.0, 22.0]
+        )
+        self.assertTrue(prof["success"].all())
+
+        # Independent calculation from the model y = a * (1 - exp(-b * t))
+        t = self.data["hour"].to_numpy(float)
+        y = self.data["y"].to_numpy(float)
+
+        def ssr(a, b):
+            return np.sum((y - a * (1 - np.exp(-b * t))) ** 2)
+
+        ssr_hat = ssr(theta_hat["asymptote"], theta_hat["rate_constant"])
+        ssr_prof = np.array(
+            [ssr(a, b) for a, b in zip(prof["asymptote"], prof["rate_constant"])]
+        )
+        if obj_function == "SSE":
+            # unknown variance profiled out: N * log(SSR / SSR_hat)
+            expected = len(y) * np.log(ssr_prof / ssr_hat)
+        else:
+            # known variance: (SSR - SSR_hat) / sigma^2
+            expected = (ssr_prof - ssr_hat) / sigma**2
+        np.testing.assert_allclose(prof["lr_stat"], expected, rtol=1e-6, atol=1e-8)
+
+    def test_profile_lr_stat_undefined_for_custom_objective(self):
+        pest = self._estimator(obj_function=parmest.SSE)
+        with LoggingIntercept(level=logging.WARNING) as LOG:
+            prof, _, _, _ = pest.profile_likelihood("asymptote", grid=[18.0, 21.0])
+        self.assertIn(
+            "profile_likelihood: lr_stat is only defined for the 'SSE' and "
+            "'SSE_weighted' objectives without regularization, so it is set to "
+            "NaN.",
+            LOG.getvalue(),
+        )
+        self.assertTrue(prof["success"].all())
+        self.assertTrue(prof["lr_stat"].isna().all())
+
+    def test_profile_lr_stat_perfect_fit(self):
+        # Data exactly on the model with asymptote = 19 and rate_constant =
+        # 0.5, so SSE_hat = 0 and the likelihood ratio is not defined for the
+        # SSE objective.
+        data = self.data.copy()
+        data["y"] = 19.0 * (1 - np.exp(-0.5 * data["hour"]))
+        pest = self._estimator(data=data)
+        with LoggingIntercept(level=logging.WARNING) as LOG:
+            prof, _, _, _ = pest.profile_likelihood(
+                "asymptote",
+                grid=[18.5, 19.5],
+                theta_hat={"asymptote": 19.0, "rate_constant": 0.5},
+                obj_hat=0.0,
+            )
+        self.assertIn(
+            "profile_likelihood: the baseline objective is zero (a perfect "
+            "fit), so lr_stat is not defined for the 'SSE' objective and is "
+            "set to NaN.",
+            LOG.getvalue(),
+        )
+        self.assertTrue(prof["success"].all())
+        self.assertTrue(prof["lr_stat"].isna().all())
+
+    def test_split_grid_at_center(self):
+        pest = self._estimator()
+        branches = pest._split_grid_at_center([1.0, 1.5, 2.0, 2.5, 3.0], center=2.0)
+        self.assertEqual(branches, [[2.0, 2.5, 3.0], [1.5, 1.0]])
+        # Grid values are rounded, so center may differ slightly from the grid
+        # value; the closest grid value still starts the upper side.
+        branches = pest._split_grid_at_center([1.0, 2.0, 3.0], center=2.0 + 1e-15)
+        self.assertEqual(branches, [[2.0, 3.0], [1.0]])
+        # A side with no values is left out.
+        branches = pest._split_grid_at_center([2.0, 2.5], center=2.0)
+        self.assertEqual(branches, [[2.0, 2.5]])
+
+    def test_profile_failures_stop_only_one_side(self):
+        pest = self._estimator()
+        obj_hat, theta_hat = pest.theta_est()
+        # The solve at 120 (above the asymptote upper bound of 100) fails,
+        # which stops the upper side before 130, while every value below
+        # theta_hat is still solved.
+        with LoggingIntercept(level=logging.WARNING):
+            prof, _, _, _ = pest.profile_likelihood(
+                "asymptote",
+                grid=[15.0, 17.0, 22.0, 120.0, 130.0],
+                theta_hat=dict(theta_hat),
+                obj_hat=obj_hat,
+                max_consecutive_failures=1,
+            )
+        prof = prof.loc["asymptote"]
+        np.testing.assert_allclose(
+            prof.index, [15.0, 17.0, theta_hat["asymptote"], 22.0, 120.0]
+        )
+        self.assertFalse(bool(prof.loc[120.0, "success"]))
+        self.assertTrue(prof.drop(index=120.0)["success"].all())
+        for a in (15.0, 17.0):
+            self.assertAlmostEqual(
+                prof.loc[a, "rate_constant"],
+                _rooney_biegler_profiled_rate_constant(self.data, a),
+                places=5,
+            )
+
+    def test_profile_restores_estimator_state(self):
+        pest = self._estimator()
+        obj_hat, theta_hat = pest.theta_est()
+        state = (pest.ef_instance, dict(pest.estimated_theta), pest.obj_value)
+        # The last grid value solved (asymptote = 30) is far from theta_hat.
+        pest.profile_likelihood(
+            "asymptote", grid=[12.0, 30.0], theta_hat=dict(theta_hat), obj_hat=obj_hat
+        )
+        self.assertIs(pest.ef_instance, state[0])
+        self.assertEqual(pest.estimated_theta, state[1])
+        # cov_est reads only these, so it is unchanged by profiling.
+        self.assertEqual(pest.obj_value, state[2])
+
+    def test_profile_lower_objective_updates_baseline(self):
+        pest = self._estimator()
+        obj_hat, theta_hat = pest.theta_est()
+        theta_hat = dict(theta_hat)
+        # The given obj_hat is too high, so the solve at theta_hat finds a
+        # lower objective.
+        with LoggingIntercept(level=logging.WARNING) as LOG:
+            prof, _, new_theta_hat, new_obj_hat = pest.profile_likelihood(
+                "asymptote",
+                grid=[16.0, 22.0],
+                theta_hat=theta_hat,
+                obj_hat=obj_hat + 1.0,
+            )
+        self.assertIn(
+            f"profile_likelihood: a profile solve found a lower objective "
+            f"({new_obj_hat}) than the baseline ({obj_hat + 1.0}) "
+            f"at theta = {new_theta_hat}, so it becomes the "
+            f"baseline and lr_stat is computed from it. The Estimator estimate "
+            f"is not updated; re-run theta_est from this theta to update it.",
+            LOG.getvalue(),
+        )
+
+        self.assertAlmostEqual(new_obj_hat, obj_hat, places=6)
+        for name, val in theta_hat.items():
+            self.assertAlmostEqual(new_theta_hat[name], val, places=4)
+        # lr_stat is measured from the lowest objective, so it is not negative
+        self.assertAlmostEqual(prof["lr_stat"].min(), 0.0, places=8)
+        # The Estimator keeps its estimate
+        self.assertEqual(pest.obj_value, obj_hat)
+
+    def test_profile_max_rebaseline_solves_again(self):
+        pest = self._estimator(estimator_class=_InitRecordingEstimator)
+        obj_hat, theta_hat = pest.theta_est()
+        # theta_hat["rate_constant"] is off, so the first side starts away
+        # from the baseline solution, and obj_hat is too high.
+        bad_theta_hat = dict(theta_hat)
+        bad_theta_hat["rate_constant"] = 1.0
+        with LoggingIntercept(level=logging.WARNING) as LOG:
+            prof, _, _, new_obj_hat = pest.profile_likelihood(
+                "asymptote",
+                grid=[16.0, 22.0],
+                theta_hat=bad_theta_hat,
+                obj_hat=obj_hat + 1.0,
+                max_rebaseline=1,
+            )
+        self.assertIn(
+            "so it becomes the baseline and the profiles are solved again from it.",
+            LOG.getvalue(),
+        )
+        self.assertNotIn("lr_stat is computed from it", LOG.getvalue())
+        self.assertAlmostEqual(new_obj_hat, obj_hat, places=6)
+
+        # Each of the 2 sweeps solves the 3 grid values; the second starts
+        # from the new baseline.
+        inits = pest.profile_theta_inits
+        self.assertEqual(len(inits), 6)
+        self.assertEqual(inits[0]["rate_constant"], 1.0)
+        self.assertAlmostEqual(
+            inits[3]["rate_constant"], theta_hat["rate_constant"], places=4
+        )
+        # Only the rows of the second sweep are returned
+        self.assertEqual(len(prof), 3)
+
+    def test_profile_no_lower_objective_keeps_baseline(self):
+        pest = self._estimator()
+        obj_hat, theta_hat = pest.theta_est()
+        with LoggingIntercept(level=logging.WARNING) as LOG:
+            _, _, new_theta_hat, new_obj_hat = pest.profile_likelihood(
+                "asymptote",
+                grid=[16.0, 22.0],
+                theta_hat=dict(theta_hat),
+                obj_hat=obj_hat,
+                max_rebaseline=1,
+            )
+        self.assertNotIn("found a lower objective", LOG.getvalue())
+        self.assertEqual(new_obj_hat, obj_hat)
+        self.assertEqual(new_theta_hat, dict(theta_hat))
+
+    def test_profile_intervals_interpolated(self):
+        pest = self._estimator()
+        profiles = pd.DataFrame(
+            {
+                "profiled_theta": ["asymptote"] * 6,
+                "theta_value": [15.0, 16.0, 17.0, 19.0, 21.0, 23.0],
+                "lr_stat": [5.0, np.nan, 2.0, 0.0, 1.0, 2.0],
+                "success": [True, False, True, True, True, True],
+            }
+        ).set_index(["profiled_theta", "theta_value"])
+        intervals = pest._profile_intervals(
+            profiles,
+            ["asymptote"],
+            {"asymptote": 19.0, "rate_constant": 0.5},
+            {0.9: 3.0},
+        )
+        row = intervals.loc[("asymptote", 0.9)]
+        self.assertEqual(row["theta_hat"], 19.0)
+        self.assertEqual(row["threshold"], 3.0)
+        # The failed solve at 16 is skipped: lr_stat crosses 3.0 between 15
+        # (5.0) and 17 (2.0)
+        self.assertAlmostEqual(row["lower"], 17.0 - 2.0 / 3.0)
+        self.assertTrue(row["lower_bounded"])
+        # lr_stat stays below 3.0 above theta_hat
+        self.assertTrue(np.isnan(row["upper"]))
+        self.assertFalse(row["upper_bounded"])
+
+    def test_profile_theta_name_matches_column_raises(self):
+        class ObjThetaEstimator(parmest.Estimator):
+            def _expanded_theta_info(self, model):
+                return ["asymptote", "obj"], None
+
+        pest = self._estimator(estimator_class=ObjThetaEstimator)
+        with self.assertRaisesRegex(
+            ValueError,
+            r"Theta name\(s\) \['obj'\] match profiles column names; use "
+            r"return_theta_paths=False\.",
+        ):
+            pest.profile_likelihood("asymptote")
+
+    def test_profile_invalid_arguments_raises(self):
+        pest = self._estimator()
+        with self.assertRaisesRegex(
+            TypeError, r"profiled_theta must be a string or a list/tuple of strings\."
+        ):
+            pest.profile_likelihood(1)
+        with self.assertRaisesRegex(
+            ValueError, r"At least one profiled theta must be provided\."
+        ):
+            pest.profile_likelihood([])
+        with self.assertRaisesRegex(
+            TypeError, r"Each profiled theta name must be a string\."
+        ):
+            pest.profile_likelihood(["asymptote", 1])
+        with self.assertRaisesRegex(
+            ValueError,
+            r"Duplicate profiled theta names are not allowed: "
+            r"\['asymptote', 'asymptote'\]",
+        ):
+            pest.profile_likelihood(["asymptote", "asymptote"])
+        with self.assertRaisesRegex(TypeError, r"n_grid must be an integer\."):
+            pest.profile_likelihood("asymptote", n_grid=2.0)
+        with self.assertRaisesRegex(ValueError, r"n_grid must be at least 2\."):
+            pest.profile_likelihood("asymptote", n_grid=1)
+        with self.assertRaisesRegex(
+            ValueError, r"warmstart must be either 'neighbor' or 'none'\."
+        ):
+            pest.profile_likelihood("asymptote", warmstart="previous")
+        with self.assertRaisesRegex(
+            TypeError, r"max_consecutive_failures must be an integer or None\."
+        ):
+            pest.profile_likelihood("asymptote", max_consecutive_failures=1.0)
+        with self.assertRaisesRegex(
+            ValueError, r"max_consecutive_failures must be greater than zero\."
+        ):
+            pest.profile_likelihood("asymptote", max_consecutive_failures=0)
+        with self.assertRaisesRegex(TypeError, r"return_theta_paths must be a bool\."):
+            pest.profile_likelihood("asymptote", return_theta_paths="yes")
+        with self.assertRaisesRegex(
+            TypeError, r"alphas must be a non-empty list of floats\."
+        ):
+            pest.profile_likelihood("asymptote", alphas=0.95)
+        with self.assertRaisesRegex(
+            ValueError, r"Each alpha must be between 0 and 1\."
+        ):
+            pest.profile_likelihood("asymptote", alphas=[95])
+        with self.assertRaisesRegex(
+            ValueError, r"Duplicate alphas are not allowed: \[0\.95, 0\.95\]"
+        ):
+            pest.profile_likelihood("asymptote", alphas=[0.95, 0.95])
+        with self.assertRaisesRegex(TypeError, r"max_rebaseline must be an integer\."):
+            pest.profile_likelihood("asymptote", max_rebaseline=1.0)
+        with self.assertRaisesRegex(
+            ValueError, r"max_rebaseline must be non-negative\."
+        ):
+            pest.profile_likelihood("asymptote", max_rebaseline=-1)
+        with self.assertRaisesRegex(
+            ValueError,
+            r"Unknown profile theta name\(s\): \['theta_c'\]\. Known names: "
+            r"\('asymptote', 'rate_constant'\)\.",
+        ):
+            pest.profile_likelihood("theta_c")
+
+        with self.assertRaisesRegex(
+            ValueError,
+            r"grid key\(s\) \['theta_c'\] are not profiled thetas: "
+            r"\['asymptote'\]\.",
+        ):
+            pest.profile_likelihood("asymptote", grid={"theta_c": [1.0]})
+
+        # theta_est fails with one iteration, so the grid checks run before
+        # the baseline is computed
+        pest = self._estimator(solver_options={"max_iter": 1})
+        with self.assertRaisesRegex(
+            TypeError, r"grid must be a sequence of numeric values or None\."
+        ):
+            pest.profile_likelihood("asymptote", grid="20.0")
+        with self.assertRaisesRegex(
+            ValueError, r"Provided grid must contain at least one value\."
+        ):
+            pest.profile_likelihood("asymptote", grid=[])
+        with self.assertRaisesRegex(
+            ValueError,
+            r"Provided theta values \['rate_constant'\] do not match expected "
+            r"theta names \['asymptote', 'rate_constant'\]\.",
+        ):
+            pest.profile_likelihood(
+                "asymptote", grid=[19.0], theta_hat={"rate_constant": 0.5}, obj_hat=0.0
+            )
+
+    def test_fixed_theta_values_fix_at_given_values(self):
+        pest = self._estimator()
+        # No theta_vals: the asymptote must be fixed at 20 from
+        # fixed_theta_values, and the rate constant is re-estimated.
+        obj, theta, term = pest._Q_opt(fixed_theta_values={"asymptote": 20.0})
+        self.assertEqual(str(term), str(pyo.TerminationCondition.optimal))
+        self.assertEqual(theta["asymptote"], 20.0)
+        self.assertAlmostEqual(
+            theta["rate_constant"],
+            _rooney_biegler_profiled_rate_constant(self.data, 20.0),
+            places=5,
+        )
+        # fixed_theta_values takes precedence over theta_vals.
+        model = pest._create_scenario_blocks(
+            theta_vals={"asymptote": 15.0, "rate_constant": 0.5},
+            fixed_theta_values={"asymptote": 20.0},
+        )
+        self.assertTrue(model.parmest_theta["asymptote"].fixed)
+        self.assertEqual(pyo.value(model.parmest_theta["asymptote"]), 20.0)
+        self.assertFalse(model.parmest_theta["rate_constant"].fixed)
+        for block in model.exp_scenarios.values():
+            self.assertEqual(pyo.value(block.asymptote), 20.0)
+            self.assertTrue(block.asymptote.fixed)
+
 
 @unittest.skipIf(
     not parmest.parmest_available,
@@ -748,8 +1804,9 @@ class TestModelVariants(unittest.TestCase):
         def rooney_biegler_vars(data):
             model = pyo.ConcreteModel()
 
-            model.asymptote = pyo.Var(initialize=15)
-            model.rate_constant = pyo.Var(initialize=0.5)
+            # Bounds, as in the rooney_biegler example, are needed for multistart
+            model.asymptote = pyo.Var(initialize=15, bounds=(0.1, 100))
+            model.rate_constant = pyo.Var(initialize=0.5, bounds=(0, 10))
             model.asymptote.fixed = True  # parmest will unfix theta variables
             model.rate_constant.fixed = True
 
@@ -801,7 +1858,9 @@ class TestModelVariants(unittest.TestCase):
 
             model.var_names = pyo.Set(initialize=["asymptote", "rate_constant"])
             model.theta = pyo.Var(
-                model.var_names, initialize={"asymptote": 15, "rate_constant": 0.5}
+                model.var_names,
+                initialize={"asymptote": 15, "rate_constant": 0.5},
+                bounds={"asymptote": (0.1, 100), "rate_constant": (0, 10)},
             )
             model.theta["asymptote"].fixed = (
                 True  # parmest will unfix theta variables, even when they are indexed
@@ -974,6 +2033,63 @@ class TestModelVariants(unittest.TestCase):
 
             # SSE includes a 1/2: half of 16.531953
             self.assertAlmostEqual(obj_at_theta["obj"][0], 8.2659765, places=2)
+
+    def test_theta_est_multistart(self):
+        for model_type, parmest_input in self.input.items():
+            pest = parmest.Estimator(
+                parmest_input["exp_list"], obj_function=self.objective_function
+            )
+
+            # Params have no bounds, which multistart needs
+            if model_type.startswith("param"):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    r"The lower and upper bounds for the theta values must be "
+                    r"defined\.",
+                ):
+                    pest.theta_est_multistart(n_starts=2, seed=0)
+                continue
+
+            # Starts keyed by this variant's theta names (plain, quoted or
+            # unquoted indices), or by theta_vals for the indexed variant.
+            # Each theta gets two values, so there are two starts:
+            # (asymptote, rate_constant) = (20.0, 1.0) and (10.0, 0.2).
+            theta_names = parmest_input["theta_names"]
+            if len(theta_names) == 2:
+                starts = {theta_names[0]: [20.0, 10.0], theta_names[1]: [1.0, 0.2]}
+            else:
+                starts = parmest_input["theta_vals"]
+
+            multistart_result, best_theta, best_obj = pest.theta_est_multistart(
+                user_supplied_vals=starts
+            )
+            objval, thetavals = pest.theta_est()
+
+            # Results use the same theta names as theta_est
+            self.assertEqual(list(best_theta), list(thetavals))
+            self.assertAlmostEqual(best_obj, objval, places=6)
+            for name in thetavals:
+                self.assertAlmostEqual(best_theta[name], thetavals[name], places=4)
+
+    def test_multistart_starts_initialize_ef_model(self):
+        pest = parmest.Estimator(
+            self.input["vars_index"]["exp_list"], obj_function=self.objective_function
+        )
+        # Quoted names, in a different order from the model. One value per
+        # theta is one start.
+        starts = {"theta['rate_constant']": 0.4, "theta['asymptote']": 21.0}
+        theta_starts = pest._generate_initial_theta(user_supplied_vals=starts)
+        self.assertEqual(
+            list(theta_starts.columns), ["theta[asymptote]", "theta[rate_constant]"]
+        )
+        self.assertEqual(len(theta_starts), 1)
+
+        # theta_est_multistart passes each row as theta_vals
+        model = pest._create_scenario_blocks(theta_vals=theta_starts.loc[0].to_dict())
+        self.assertEqual(pyo.value(model.parmest_theta["theta[asymptote]"]), 21.0)
+        child = model.exp_scenarios[0]
+        self.assertEqual(pyo.value(child.theta["asymptote"]), 21.0)
+        self.assertEqual(pyo.value(child.theta["rate_constant"]), 0.4)
 
     @unittest.skipUnless(pynumero_ASL_available, 'pynumero_ASL is not available')
     def test_parmest_basics_with_square_problem_solve_no_theta_vals(self):
