@@ -31,6 +31,7 @@ from pyomo.core.base.param import ParamData
 from pyomo.core.base.objective import ObjectiveData
 from pyomo.common.timing import HierarchicalTimer
 from pyomo.common.tee import TeeStream
+import re
 import sys
 from typing import Dict
 from pyomo.common.config import ConfigValue, NonNegativeInt
@@ -97,11 +98,23 @@ class Cbc(PersistentSolver):
             stderr=subprocess.STDOUT,
             universal_newlines=True,
         )
-        version = results.stdout.splitlines()[1]
-        version = version.split(':')[1]
-        version = version.strip()
-        version = tuple(int(i) for i in version.split('.'))
-        return version
+        version_line = results.stdout.splitlines()[1]
+        # Similar to pyomo.opt.base.solvers._extract_version() handles it,
+        # it is assumed that most version checks are comparing if the current
+        # version is greater/less than some other version. It makes sense that
+        # a solver advertising trunk or devel should always be greater than a
+        # version check, hence returning a tuple of infinities.
+        if re.search(r'trunk|devel', version_line, re.IGNORECASE):
+            logger.warning(
+                "Version check found `trunk` or `devel` for CBC. "
+                "Assuming development build newer than any release."
+            )
+            return (float('inf'),) * 3
+        else:
+            version = version_line.split(':')[1]
+            version = version.strip()
+            version = tuple(int(i) for i in version.split('.'))
+            return version
 
     def lp_filename(self):
         if self._filename is None:
