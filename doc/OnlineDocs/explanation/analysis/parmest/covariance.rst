@@ -147,6 +147,37 @@ e.g.,
     >>> cov_method = "reduced_hessian"
     >>> cov = pest.cov_est(method=cov_method)
 
+Singular Fisher information matrix
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The "finite_difference" and "automatic_differentiation_kaug" methods invert the Fisher
+information matrix (FIM), :math:`\boldsymbol{F} = \boldsymbol{V}_{\boldsymbol{\theta}}^{-1}`.
+If the FIM is singular, the covariance matrix is not defined: the data do not determine
+every parameter, or some combination of the parameters. In that case
+:class:`~pyomo.contrib.parmest.parmest.Estimator.cov_est` raises a ``RuntimeError`` that names
+the parameters in the least-determined direction, instead of returning a meaningless matrix.
+
+Whether the FIM is singular must not depend on the units of the parameters. Changing the
+units of :math:`\theta_j` by a factor :math:`s_j` turns :math:`\boldsymbol{F}` into
+:math:`\boldsymbol{D}\boldsymbol{F}\boldsymbol{D}` with
+:math:`\boldsymbol{D} = \operatorname{diag}(s_j)`. This leaves the rank unchanged but
+rescales the singular values, so a numerical rank test on :math:`\boldsymbol{F}` itself can
+call a well-determined fit singular when the parameters differ by many orders of magnitude
+(for example, an Arrhenius prefactor near :math:`10^{9}` and an activation energy near
+:math:`10^{4}`). parmest therefore tests the rank of the FIM scaled to a unit diagonal:
+
+.. math::
+   \tilde{\boldsymbol{F}} = \boldsymbol{D}\boldsymbol{F}\boldsymbol{D}, \qquad
+   \boldsymbol{D} = \operatorname{diag}\left(F_{jj}^{-1/2}\right), \qquad
+   \boldsymbol{V}_{\boldsymbol{\theta}} = \boldsymbol{D}\,\tilde{\boldsymbol{F}}^{-1}\boldsymbol{D}
+
+The scaled matrix :math:`\tilde{\boldsymbol{F}}` is the same for every choice of units, and
+its rank is computed with the default tolerance of ``numpy.linalg.matrix_rank``. This
+diagonal scaling brings the condition number within a factor :math:`p` (the number of
+parameters) of the best diagonal scaling (van der Sluis, *Numerische Mathematik* 14,
+1969). A parameter with no information (:math:`F_{jj} = 0`) is always reported as singular.
+The "reduced_hessian" method does not use this test.
+
 Bootstrapping
 -------------
 

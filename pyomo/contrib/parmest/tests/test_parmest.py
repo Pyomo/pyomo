@@ -1870,6 +1870,62 @@ class TestRegularizationCore(unittest.TestCase):
             atol=1e-12,
         )
 
+    def _cov_from_fim(self, fim, theta_vals, **kwargs):
+        # compute_covariance_matrix with the finite-difference FIM set to fim
+        original_finite_difference_FIM = parmest._finite_difference_FIM
+        try:
+            parmest._finite_difference_FIM = lambda *args, **kw: fim
+            return parmest.compute_covariance_matrix(
+                experiment_list=[self.DummyExperiment()],
+                method=parmest.CovarianceMethod.finite_difference.value,
+                obj_function=kwargs.pop("obj_function", parmest.SSE_weighted),
+                theta_vals=theta_vals,
+                step=1e-3,
+                solver="ipopt",
+                tee=False,
+                **kwargs,
+            )
+        finally:
+            parmest._finite_difference_FIM = original_finite_difference_FIM
+
+    def test_compute_covariance_matrix_singular_fim_raises(self):
+        theta_vals = {"theta0": 0.0, "theta1": 0.0}
+        # theta0 and theta1 enter only as their sum
+        with self.assertRaisesRegex(
+            RuntimeError, r"FIM is singular \(rank 1 of 2\).*theta0.*theta1"
+        ):
+            self._cov_from_fim(np.ones((2, 2)), theta_vals, obj_function=parmest.SSE)
+        # theta1 has no information (F_jj = 0)
+        with self.assertRaisesRegex(
+            RuntimeError, r"FIM is singular \(rank 1 of 2\).*involves: theta1 \("
+        ):
+            self._cov_from_fim(np.diag([1.0, 0.0]), theta_vals)
+        # prior information on theta1 makes the FIM nonsingular
+        prior_fim = pd.DataFrame([[1.0]], index=["theta1"], columns=["theta1"])
+        cov = self._cov_from_fim(np.ones((2, 2)), theta_vals, prior_FIM=prior_fim)
+        np.testing.assert_allclose(
+            cov.values, np.linalg.inv(np.array([[1.0, 1.0], [1.0, 2.0]]))
+        )
+
+    def test_compute_covariance_matrix_badly_scaled_fim_is_not_singular(self):
+        # An uncentered Arrhenius fit: a prefactor near 6e9 next to a parameter
+        # of order 1, with correlation r = 0.99999. F = S C S, S = diag(1/6e9, 1),
+        # C the correlation matrix: both parameters are determined, although an
+        # unscaled rank test calls F rank 1. The covariance is S^-1 C^-1 S^-1,
+        # with C^-1 = [[1, -r], [-r, 1]] / (1 - r^2).
+        r = 0.99999
+        s = np.array([1.0 / 6e9, 1.0])
+        theta_vals = {"theta0": 6e9, "theta1": 1.0}
+        C = np.array([[1.0, r], [r, 1.0]])
+        cov = self._cov_from_fim(np.outer(s, s) * C, theta_vals)
+        expected = np.outer(1.0 / s, 1.0 / s) * (
+            np.array([[1.0, -r], [-r, 1.0]]) / (1.0 - r**2)
+        )
+        np.testing.assert_allclose(cov.values, expected, rtol=1e-8)
+        # a singular FIM in the same units is still caught
+        with self.assertRaisesRegex(RuntimeError, r"FIM is singular \(rank 1 of 2\)"):
+            self._cov_from_fim(np.outer(s, s) * np.ones((2, 2)), theta_vals)
+
     def test_compute_covariance_matrix_reorders_prior_fim_by_parameter_name(self):
         exp_list = [self.DummyExperiment()]
 
