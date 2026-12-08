@@ -2358,17 +2358,151 @@ class TestParmestBlockEF(unittest.TestCase):
         self.assertAlmostEqual(obj_at_theta.loc[0, "theta"], 0.0, places=8)
 
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
-    def test_objective_at_theta_omits_infeasible_rows(self):
+    def test_objective_at_theta_keeps_infeasible_rows(self):
         pest = _build_bounded_estimator([(1.0, 2.0), (2.0, 3.0)])
 
         theta_values = pd.DataFrame([[0.0], [2.0]], columns=["theta"])
 
+        with self.assertLogs(parmest.logger.name, level="WARNING") as logs:
+            obj_at_theta = pest.objective_at_theta(theta_values=theta_values)
+
+        self.assertEqual(
+            logs.output,
+            [
+                f"WARNING:{parmest.logger.name}:1 of 2 theta values did not "
+                "solve to optimality for every experiment, so their obj is NaN. "
+                "Use experiment_results_at_theta for the solver termination of "
+                "each experiment."
+            ],
+        )
+        self.assertEqual(list(obj_at_theta.columns), ["theta", "obj"])
+        self.assertEqual(list(obj_at_theta["theta"]), [0.0, 2.0])
+        # Residuals of 1 in both experiments, with the 1/2 of SSE
+        self.assertAlmostEqual(obj_at_theta.loc[0, "obj"], 0.5, places=8)
+        self.assertTrue(np.isnan(obj_at_theta.loc[1, "obj"]))
+
+    @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
+    def test_objective_at_theta_rejects_non_optimal_solve(self):
+        pest = _build_estimator([(1.0, 2.0), (2.0, 4.0)])
+        pest.solver_options = {"max_iter": 0}
+
+        theta_values = pd.DataFrame([[3.0]], columns=["theta"])
+        obj_at_theta = pest.objective_at_theta(theta_values=theta_values)
+        experiment_results = pest.experiment_results_at_theta(theta_values)
+
+        self.assertTrue(np.isnan(obj_at_theta.loc[0, "obj"]))
+        self.assertEqual(
+            list(experiment_results["solver_termination"]),
+            ["maxIterations", "maxIterations"],
+        )
+
+    @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
+    def test_objective_at_theta_partial_failure_and_duplicate_rows(self):
+        pest = _build_bounded_estimator([(1.0, 2.0), (2.0, 3.0)])
+
+        # theta=0.5 is feasible for experiment 0 (y=1.5) but not 1 (y=2.5)
+        theta_values = pd.DataFrame([[0.5], [0.0], [0.0]], columns=["theta"])
         obj_at_theta = pest.objective_at_theta(theta_values=theta_values)
 
-        self.assertEqual(len(obj_at_theta), 1)
         self.assertEqual(list(obj_at_theta.columns), ["theta", "obj"])
-        self.assertAlmostEqual(obj_at_theta.loc[0, "theta"], 0.0, places=8)
-        self.assertAlmostEqual(obj_at_theta.loc[0, "obj"], 0.5, places=8)
+        self.assertEqual(list(obj_at_theta["theta"]), [0.5, 0.0, 0.0])
+        self.assertTrue(np.isnan(obj_at_theta.loc[0, "obj"]))
+        self.assertAlmostEqual(obj_at_theta.loc[1, "obj"], 0.5, places=8)
+        self.assertAlmostEqual(obj_at_theta.loc[2, "obj"], 0.5, places=8)
+
+    @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
+    def test_experiment_results_at_theta_combined(self):
+        pest = _build_bounded_estimator([(1.0, 2.0), (2.0, 3.0)])
+
+        # theta=0.5 is feasible for experiment 0 (y=1.5) but not 1 (y=2.5)
+        theta_values = pd.DataFrame([[0.0], [0.5]], columns=["theta"])
+        experiment_results = pest.experiment_results_at_theta(theta_values)
+
+        self.assertEqual(
+            list(experiment_results.columns),
+            ["theta_index", "theta", "experiment", "obj", "solver_termination"],
+        )
+        self.assertEqual(list(experiment_results["theta_index"]), [0, 0, 1, 1])
+        self.assertEqual(list(experiment_results["theta"]), [0.0, 0.0, 0.5, 0.5])
+        self.assertEqual(list(experiment_results["experiment"]), [0, 1, 0, 1])
+        self.assertAlmostEqual(experiment_results.loc[0, "obj"], 0.5, places=8)
+        self.assertAlmostEqual(experiment_results.loc[1, "obj"], 0.5, places=8)
+        self.assertTrue(np.isnan(experiment_results.loc[2, "obj"]))
+        self.assertTrue(np.isnan(experiment_results.loc[3, "obj"]))
+        self.assertEqual(
+            list(experiment_results["solver_termination"]),
+            ["optimal", "optimal", "infeasible", "infeasible"],
+        )
+
+    @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
+    def test_experiment_results_at_theta_separate(self):
+        pest = _build_bounded_estimator([(1.0, 2.0), (2.0, 3.0)])
+
+        theta_values = pd.DataFrame([[0.0], [0.5]], columns=["theta"])
+        experiment_results = pest.experiment_results_at_theta(
+            theta_values, separate_experiments=True
+        )
+
+        self.assertEqual(list(experiment_results["experiment"]), [0, 1, 0, 1])
+        self.assertAlmostEqual(experiment_results.loc[0, "obj"], 0.5, places=8)
+        self.assertAlmostEqual(experiment_results.loc[1, "obj"], 0.5, places=8)
+        self.assertAlmostEqual(experiment_results.loc[2, "obj"], 0.125, places=8)
+        self.assertTrue(np.isnan(experiment_results.loc[3, "obj"]))
+        self.assertEqual(
+            list(experiment_results["solver_termination"]),
+            ["optimal", "optimal", "optimal", "infeasible"],
+        )
+
+    @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
+    def test_objective_at_theta_matches_separate_experiments(self):
+        # Without a prior, obj is the mean of the separate experiment solves
+        pest = _build_estimator([(1.0, 2.0), (2.0, 4.0)])
+
+        theta_values = pd.DataFrame([[0.0], [1.0], [2.5]], columns=["theta"])
+        obj_at_theta = pest.objective_at_theta(theta_values=theta_values)
+        separate = pest.experiment_results_at_theta(
+            theta_values, separate_experiments=True
+        )
+
+        np.testing.assert_allclose(
+            obj_at_theta["obj"], separate.groupby("theta_index")["obj"].mean()
+        )
+
+    @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
+    def test_objective_at_theta_is_the_estimation_objective(self):
+        # obj must include terms outside the experiments, such as the L2 prior
+        exp_list = [
+            LinearThetaExperiment(x=x, y=y) for x, y in [(1.0, 2.0), (2.0, 4.0)]
+        ]
+        prior_fim = pd.DataFrame([[4.0]], index=["theta"], columns=["theta"])
+        pest = parmest.Estimator(
+            exp_list,
+            obj_function="SSE",
+            regularization="L2",
+            prior_FIM=prior_fim,
+            theta_ref={"theta": 0.0},
+        )
+        obj, theta = pest.theta_est()
+
+        obj_at_theta = pest.objective_at_theta(theta_values=pd.DataFrame([theta]))
+
+        self.assertAlmostEqual(obj_at_theta.loc[0, "obj"], obj, places=8)
+
+    @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
+    def test_objective_at_theta_keeps_estimation_state(self):
+        pest = _build_estimator([(1.0, 2.0), (2.0, 4.0)])
+        theta_values = pd.DataFrame([[3.0]], columns=["theta"])
+
+        pest.objective_at_theta(theta_values=theta_values)
+        self.assertFalse(hasattr(pest, "ef_instance"))
+
+        obj, theta = pest.theta_est()
+        ef_instance = pest.ef_instance
+        pest.objective_at_theta(theta_values=theta_values)
+
+        self.assertIs(pest.ef_instance, ef_instance)
+        self.assertEqual(pest.estimated_theta, theta)
+        self.assertEqual(pest.obj_value, obj)
 
     def test_invalid_solver_name_raises_runtimeerror(self):
         pest = _build_estimator([(1.0, 2.0), (2.0, 4.0)])

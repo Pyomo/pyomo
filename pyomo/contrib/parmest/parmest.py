@@ -61,7 +61,10 @@ import pyomo.environ as pyo
 
 from pyomo.opt import SolverFactory
 from pyomo.environ import Block, ComponentUID
-from pyomo.opt.results.solver import assert_optimal_termination
+from pyomo.opt.results.solver import (
+    assert_optimal_termination,
+    check_optimal_termination,
+)
 from pyomo.common.flags import NOTSET
 
 from pyomo.contrib.sensitivity_toolbox.sens import get_dsdp
@@ -1474,6 +1477,36 @@ class Estimator:
         self.ef_instance = model
         return model
 
+    # Estimator attributes that hold the last estimate and that cov_est reads
+    _ESTIMATION_STATE_ATTRS = (
+        "ef_instance",
+        "estimated_theta",
+        "obj_value",
+        "obj_probability_constant",
+    )
+
+    def _save_estimation_state(self):
+        """
+        Return the solved model, estimated theta and objective value that are
+        set, for use with _restore_estimation_state.
+        """
+        state = {}
+        for attr in self._ESTIMATION_STATE_ATTRS:
+            if hasattr(self, attr):
+                state[attr] = getattr(self, attr)
+        return state
+
+    def _restore_estimation_state(self, state):
+        """
+        Restore the state returned by _save_estimation_state, removing
+        attributes that were not set when it was saved.
+        """
+        for attr in self._ESTIMATION_STATE_ATTRS:
+            if attr in state:
+                setattr(self, attr, state[attr])
+            elif hasattr(self, attr):
+                delattr(self, attr)
+
     def _Q_opt(
         self,
         return_values=None,
@@ -2314,10 +2347,180 @@ class Estimator:
         # Put columns in model order.
         return theta_values[expected_theta_names]
 
+    def _solve_fixed_theta_model(self, model):
+        """
+        Solve a model with fixed theta, loading the solution only if optimal.
+
+        Returns
+        -------
+        optimal : bool
+            True if the solve is optimal.
+        termination_condition : pyomo.opt.TerminationCondition
+            Solver termination condition.
+        """
+        sol = SolverFactory('ipopt')
+        if self.solver_options is not None:
+            for key in self.solver_options:
+                sol.options[key] = self.solver_options[key]
+
+        solve_result = sol.solve(model, tee=self.tee, load_solutions=False)
+        optimal = check_optimal_termination(solve_result)
+        if optimal:
+            model.solutions.load_from(solve_result)
+        return optimal, solve_result.solver.termination_condition
+
+    def _experiment_rows_at_theta(self, theta, separate_experiments):
+        """
+        Solve with theta fixed.
+
+        Returns
+        -------
+        experiment_rows : list
+            [experiment, obj, solver_termination] for each experiment.
+        objective : float or None
+            The objective that theta_est minimizes, or None if the
+            experiments are solved separately.
+
+        Objective values are NaN if the solve is not optimal.
+        """
+        experiment_rows = []
+
+        if separate_experiments:
+            for experiment_number in range(len(self.exp_list)):
+                model = self._create_parmest_model(experiment_number)
+                theta_names, theta_cuids = self._expanded_theta_info(model)
+                for name, cuid in zip(theta_names, theta_cuids):
+                    cuid.find_component_on(model).fix(theta[name])
+
+                optimal, termination = self._solve_fixed_theta_model(model)
+                if optimal:
+                    obj = pyo.value(model.Total_Cost_Objective)
+                else:
+                    obj = np.nan
+                experiment_rows.append([experiment_number, obj, str(termination)])
+            return experiment_rows, None
+
+        # With theta fixed the scenario blocks are decoupled, so an optimal
+        # combined solve means every experiment is optimal
+        model = self._create_scenario_blocks(theta_vals=theta, fix_theta=True)
+        optimal, termination = self._solve_fixed_theta_model(model)
+        for i in model.scenario_indices:
+            if optimal:
+                obj = pyo.value(model.exp_scenarios[i].Total_Cost_Objective)
+            else:
+                obj = np.nan
+            experiment_number = pyo.value(model.scenario_number[i])
+            experiment_rows.append([experiment_number, obj, str(termination)])
+        # The combined objective, not the mean of the experiment rows, so any
+        # term outside the experiments (e.g., a prior) is included
+        objective = pyo.value(model.Obj) if optimal else np.nan
+        return experiment_rows, objective
+
+    def experiment_results_at_theta(
+        self, theta_values=None, separate_experiments=False
+    ):
+        """
+        Objective value and solver termination of each experiment, solved with
+        theta fixed at each row of theta_values.
+
+        Parameters
+        ----------
+        theta_values: pd.DataFrame, columns=theta_names, optional
+            Theta values to evaluate. If None, the initial theta values from
+            the experiment models are used.
+        separate_experiments: bool, optional
+            If True, solve each experiment separately to get its own solver
+            termination. If False, solve all experiments together, which is
+            faster but reports the same termination for every experiment.
+            Default is False.
+
+        Returns
+        -------
+        experiment_results: pd.DataFrame
+            One row per theta and experiment with columns ``theta_index``,
+            theta_names, ``experiment``, ``obj`` and ``solver_termination``.
+            ``obj`` is NaN if the solve is not optimal.
+        """
+        experiment_results, _ = self._results_at_theta(
+            theta_values, separate_experiments
+        )
+        return experiment_results
+
+    def _results_at_theta(self, theta_values, separate_experiments):
+        """
+        Solve with theta fixed at each row of theta_values. Return the
+        experiment_results_at_theta table and a table with columns
+        theta_names and ``obj``, the objective that theta_est minimizes
+        (NaN with separate_experiments).
+        """
+        template_model = self._create_parmest_model(0)
+        theta_names, theta_cuids = self._expanded_theta_info(template_model)
+        theta_names = list(theta_names)
+
+        if theta_values is None:
+            initial_theta = {}
+            for name, cuid in zip(theta_names, theta_cuids):
+                initial_theta[name] = pyo.value(cuid.find_component_on(template_model))
+            all_thetas = [initial_theta]
+        else:
+            theta_values = self._normalize_theta_dataframe(theta_values)
+            all_thetas = theta_values.to_dict("records")
+
+        task_mgr = utils.ParallelTaskManager(len(all_thetas))
+        local_tasks = task_mgr.global_to_local_data(list(enumerate(all_thetas)))
+
+        # The combined solves overwrite the estimation model used by cov_est
+        prior_state = self._save_estimation_state()
+
+        # One (experiment rows, objective row) pair per theta
+        local_results = []
+        try:
+            for theta_index, theta in local_tasks:
+                theta_row = [theta[name] for name in theta_names]
+                rows, objective = self._experiment_rows_at_theta(
+                    theta, separate_experiments
+                )
+                experiment_rows = [[theta_index] + theta_row + row for row in rows]
+                objective = np.nan if objective is None else objective
+                local_results.append((experiment_rows, theta_row + [objective]))
+        finally:
+            self._restore_estimation_state(prior_state)
+
+        global_results = task_mgr.allgather_global_data(local_results)
+        all_experiment_rows = []
+        objective_rows = []
+        for experiment_rows, objective_row in global_results:
+            all_experiment_rows.extend(experiment_rows)
+            objective_rows.append(objective_row)
+
+        experiment_results = pd.DataFrame(
+            data=all_experiment_rows,
+            columns=["theta_index"]
+            + theta_names
+            + ["experiment", "obj", "solver_termination"],
+        )
+        obj_at_theta = pd.DataFrame(data=objective_rows, columns=theta_names + ["obj"])
+        return experiment_results, obj_at_theta
+
     def objective_at_theta(self, theta_values=None, initialize_parmest_model=False):
         """
-        Objective value for each theta, solving extensive form problem with
-        fixed theta values.
+        Objective value for each theta, solved with fixed theta values.
+
+        Parameters
+        ----------
+        theta_values: pd.DataFrame, columns=theta_names, optional
+            Theta values to evaluate. If None, the initial theta values from
+            the experiment models are used.
+        initialize_parmest_model: bool, optional
+            Deprecated. Default is False.
+
+        Returns
+        -------
+        obj_at_theta: pd.DataFrame
+            One row per theta with columns theta_names and ``obj``, the
+            objective that theta_est minimizes. ``obj`` is NaN unless every
+            experiment solves to optimality; see experiment_results_at_theta
+            for the status of each experiment.
         """
 
         if self.pest_deprecated is not None:
@@ -2334,47 +2537,18 @@ class Estimator:
                 version="6.10.1",
             )
 
-        if theta_values is None:
-            template_model = self._create_parmest_model(0)
-            theta_names, _ = self._expanded_theta_info(template_model)
-            theta_names = list(theta_names)
-            all_thetas = []
-        else:
-            theta_values = self._normalize_theta_dataframe(theta_values)
-            theta_names = list(theta_values.columns)
-            all_thetas = theta_values.to_dict("records")
+        _, obj_at_theta = self._results_at_theta(
+            theta_values, separate_experiments=False
+        )
 
-        num_tasks = len(all_thetas) if all_thetas else 1
-        task_mgr = utils.ParallelTaskManager(num_tasks)
-
-        local_thetas = task_mgr.global_to_local_data(all_thetas) if all_thetas else []
-
-        all_obj = list()
-
-        if len(all_thetas) > 0:
-            for Theta in local_thetas:
-                obj, thetvals, worststatus = self._Q_opt(
-                    theta_vals=Theta, fix_theta=True
-                )
-
-                if worststatus == pyo.TerminationCondition.infeasible or obj is None:
-                    all_obj.append(None)
-                else:
-                    all_obj.append([Theta[name] for name in theta_names] + [obj])
-
-        else:
-            obj, thetvals, worststatus = self._Q_opt(theta_vals=None, fix_theta=True)
-
-            if worststatus == pyo.TerminationCondition.infeasible or obj is None:
-                all_obj.append(None)
-            else:
-                all_obj.append([thetvals[name] for name in theta_names] + [obj])
-
-        global_all_obj = task_mgr.allgather_global_data(all_obj)
-        global_all_obj = [row for row in global_all_obj if row is not None]
-
-        dfcols = list(theta_names) + ['obj']
-        obj_at_theta = pd.DataFrame(data=global_all_obj, columns=dfcols)
+        num_failed = int(obj_at_theta["obj"].isna().sum())
+        if num_failed > 0:
+            logger.warning(
+                f"{num_failed} of {len(obj_at_theta)} theta values did not solve "
+                "to optimality for every experiment, so their obj is NaN. Use "
+                "experiment_results_at_theta for the solver termination of each "
+                "experiment."
+            )
         return obj_at_theta
 
     def likelihood_ratio_test(
