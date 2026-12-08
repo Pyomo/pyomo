@@ -56,8 +56,10 @@ problem from several starting values and returns the best start that terminates 
 sampled between the parameter bounds, so every fitted parameter must have finite lower and upper bounds. The
 ``multistart_sampling_method`` argument selects ``"uniform_random"`` (the default), ``"latin_hypercube"``, or
 ``"sobol_sampling"`` (which works best when ``n_starts`` is a power of 2), and ``seed`` makes the starting values
-reproducible. Starting values can also be given directly with ``user_supplied_vals``. Using the data and
-:class:`~pyomo.contrib.parmest.experiment.Experiment` class from the :ref:`driversection` Section:
+reproducible. Starting values can also be given directly with ``user_supplied_vals``.
+
+The example below uses multistart optimization to estimate the parameters of the Rooney-Biegler model, with
+the data and :class:`~pyomo.contrib.parmest.experiment.Experiment` class from the :ref:`driversection` Section:
 
 .. testsetup:: *
     :skipif: not __import__('pyomo.contrib.parmest.parmest').contrib.parmest.parmest.parmest_available
@@ -85,9 +87,22 @@ reproducible. Starting values can also be given directly with ``user_supplied_va
     >>> results, best_theta, best_obj = pest.theta_est_multistart(
     ...     n_starts=8, multistart_sampling_method="latin_hypercube", seed=42
     ... )
+    >>> list(results.columns)
+    ['asymptote', 'rate_constant', 'converged_asymptote', 'converged_rate_constant',
+     'final_objective', 'solver_termination', 'initialization_termination', 'solve_time']
 
-``results`` is a Pandas DataFrame with one row per start: the starting and converged (``converged_<name>``)
-parameter values, the objective value, the solver termination condition, and the solve time. Comparing the
-converged values and objectives of the optimal starts shows whether the estimate depends on the initialization.
+``results`` is a Pandas DataFrame with one row per start and these columns:
+
+* one column per parameter (e.g., ``asymptote``) with its starting value,
+* ``converged_<name>`` with the converged value of each parameter,
+* ``final_objective`` with the objective value at the converged parameters,
+* ``solver_termination`` with the solver termination condition,
+* ``initialization_termination`` with the termination condition of the state initialization at the starting
+  values (``None`` if ``initialize_states=False``), and
+* ``solve_time`` with the time in seconds taken by the start.
+
+The converged values and objective are missing (NaN) for a start that did not terminate optimally. Comparing
+the converged values and objectives of the optimal starts shows whether the estimate depends on the
+initialization.
 The solution of the best start is kept in the :class:`~pyomo.contrib.parmest.parmest.Estimator` object, so
 methods such as :class:`~pyomo.contrib.parmest.parmest.Estimator.cov_est` can be called afterwards.
