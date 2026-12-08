@@ -564,6 +564,10 @@ def profile_likelihood_plot(
         ax.set_ylabel(ylabel)
         ax.set_title(f"profiled_theta: {theta}")
 
+    # Space the subplots so an x-axis label does not overlap the title of the
+    # subplot below it
+    fig.tight_layout()
+
     if filename is not None:
         fig.savefig(filename)
         plt.close(fig)
