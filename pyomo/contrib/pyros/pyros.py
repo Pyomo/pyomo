@@ -463,11 +463,11 @@ class PyROS(object):
                 pyros_soln = ROSolver_iterative_solve(model_data)
                 IterationLogRecord.log_header_rule(config.progress_logger.info)
 
-                termination_acceptable = pyros_soln.pyros_termination_condition in {
+                robust_solution_found = pyros_soln.pyros_termination_condition in {
                     pyrosTerminationCondition.robust_optimal,
-                    pyrosTerminationCondition.robust_feasible,
+                    pyrosTerminationCondition.robust_locally_optimal,
                 }
-                if termination_acceptable:
+                if robust_solution_found:
                     load_final_solution(
                         model_data=model_data,
                         master_soln=pyros_soln.master_results,
