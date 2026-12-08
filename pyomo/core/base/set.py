@@ -76,6 +76,8 @@ from pyomo.core.base.global_set import (
 from collections.abc import Sequence
 from operator import itemgetter
 
+_insertion_ordered_types = (dict, type({}.keys()), type({}.items()))
+
 logger = logging.getLogger('pyomo.core')
 
 _inf = float('inf')
@@ -223,8 +225,11 @@ def process_setarg(arg):
         # This catches the (deprecated) RealSet API.
         return process_setarg(arg())
     else:
+        # dict and its key/item views are insertion ordered (Python 3.7+),
+        # even though they are not Sequences
+        _insertion_ordered = isinstance(arg, _insertion_ordered_types)
         arg = SetOf(arg)
-        _ordered = arg.isordered()
+        _ordered = _insertion_ordered or arg.isordered()
 
     ans = Set(initialize=arg, ordered=_ordered)
     #
