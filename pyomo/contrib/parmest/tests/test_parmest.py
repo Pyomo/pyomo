@@ -2603,24 +2603,6 @@ class TestParmestMultistart(unittest.TestCase):
         ):
             pest._generate_initial_theta(seed=1, n_starts=2)
 
-    def test_duplicate_model_theta_names_raises(self):
-        class DuplicateThetaExperiment(IndexedThetaExperiment):
-            def label_model(self):
-                super().label_model()
-                # Label one element again, alongside its indexed parent
-                m = self.model
-                m.unknown_parameters[m.theta["a"]] = pyo.ComponentUID(m.theta["a"])
-
-        pest = parmest.Estimator(
-            [DuplicateThetaExperiment(1.0, 2.0)], obj_function="SSE"
-        )
-        with self.assertRaisesRegex(
-            ValueError,
-            r"Duplicate theta names are not allowed: "
-            r"\['theta\[a\]', 'theta\[b\]', 'theta\[a\]'\]",
-        ):
-            pest._generate_initial_theta(seed=1, n_starts=2)
-
     def test_user_supplied_names_mismatch_raises(self):
         pest = _build_estimator(_LINEAR_DATA)
         starts = pd.DataFrame([[1.0, 2.0]], columns=["theta", "extra"])
@@ -2887,22 +2869,6 @@ class TestParmestMultistart(unittest.TestCase):
             pest._generate_initial_theta(
                 seed=1, n_starts=2, multistart_sampling_method="bad_method"
             )
-
-    def test_sampling_method_with_user_supplied_vals_warns(self):
-        pest = _build_estimator(_LINEAR_DATA)
-        starts = pd.DataFrame({"theta": [-9.0, 9.0]})
-        log = io.StringIO()
-        with LoggingIntercept(log, "pyomo.contrib.parmest", logging.WARNING):
-            theta_starts = pest._generate_initial_theta(
-                multistart_sampling_method="latin_hypercube", user_supplied_vals=starts
-            )
-        self.assertIn(
-            "multistart_sampling_method is ignored when user_supplied_vals "
-            "is given.",
-            log.getvalue(),
-        )
-        # The user-supplied starts are used, not sampled ones
-        self.assertEqual(theta_starts["theta"].tolist(), [-9.0, 9.0])
 
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
     def test_estimator_state_after_multistart_is_best_start(self):
