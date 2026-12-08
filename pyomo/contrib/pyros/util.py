@@ -33,6 +33,7 @@ from pyomo.core.base import (
     Any,
     Block,
     Component,
+    ComponentUID,
     ConcreteModel,
     Constraint,
     Expression,
@@ -3130,6 +3131,9 @@ def add_decision_rule_constraints(model_data):
     model_data.working_model.dr_var_to_exponent_map = dr_var_to_exponent_map = (
         ComponentMap()
     )
+    model_data.working_model.dr_var_to_param_combo_map = dr_var_to_param_combo_map = (
+        ComponentMap()
+    )
 
     # facilitate retrieval of DR equation for a given
     # effective second-stage variable later
@@ -3167,6 +3171,9 @@ def add_decision_rule_constraints(model_data):
             # associated monomial with respect to the uncertain params
             dr_var_to_exponent_map[dr_var] = len(param_combo)
 
+            # facilitate later extraction of decision rule var values
+            dr_var_to_param_combo_map[dr_var] = param_combo
+
         # declare constraint on model
         decision_rule_eqns[idx] = dr_expression - eff_ss_var == 0
         eff_ss_var_to_dr_eqn_map[eff_ss_var] = decision_rule_eqns[idx]
@@ -3196,6 +3203,198 @@ def enforce_dr_degree(working_blk, config, degree):
                 dr_var.unfix()
 
 
+class _ScalarDRPolynomial:
+    """
+    Representation of a scalar decision-rule polynomial.
+
+    Parameters
+    ----------
+    num_uncertain_params : int
+        Number of uncertain parameters in the robust optimization
+        problem in which this decision rule is used.
+    terms : dict[tuple[int], float]
+        Each entry represents a term of the polynomial,
+        and maps a variable-length tuple of
+        positional indices of the uncertain parameters in the term
+        to the coefficient of the term in the polynomial.
+    """
+
+    def __init__(self, num_uncertain_params, terms):
+        """Initialize self (see class docstring)."""
+        self._num_uncertain_params = num_uncertain_params
+        self._terms = terms
+
+    def to_pyomo_expression(self, uncertain_params):
+        """
+        Cast `self` to a Pyomo expression in the uncertain parameters.
+
+        Parameters
+        ----------
+        uncertain_params : Sequence of ParamData or VarData
+            Uncertain parameter objects in which the polynomial
+            is to be constructed.
+
+        Returns
+        -------
+        SumExpression
+            Decision rule polynomial expression.
+        """
+        if len(uncertain_params) != self._num_uncertain_params:
+            raise ValueError(
+                f"Argument `uncertain_params` should be of length "
+                f"{self._num_uncertain_params} "
+                "to match the decision rule's number of uncertain parameters; "
+                f"got value of length {len(uncertain_params)}."
+            )
+
+        return SumExpression(
+            [
+                coef * prod([uncertain_params[idx] for idx in idxs])
+                for idxs, coef in self._terms.items()
+            ]
+        )
+
+
+class PolynomialDecisionRule:
+    """
+    A representation of a polynomial decision rule (recourse policy)
+    approximation for evaluating the recourse variables
+    of a robust optimization problem as a function of the problem's
+    uncertain parameters.
+
+    Parameters
+    ----------
+    recourse_var_order : tuple[ComponentUID]
+        Order of references to the problem's recourse variables.
+    uncertain_param_order : tuple[ComponentUID]
+        Order of references to the problem's uncertain parameters.
+    scalar_rules : tuple[_ScalarDRPolynomial]
+        Of same length as `recourse_var_order`.
+        Order of the scalar rules is taken to match order of recourse
+        variables specified in `recourse_var_order`.
+    """
+
+    def __init__(self, recourse_var_order, uncertain_param_order, scalar_rules):
+        recourse_var_order = tuple(recourse_var_order)
+        uncertain_param_order = tuple(uncertain_param_order)
+        scalar_rules = tuple(scalar_rules)
+
+        if len(scalar_rules) != len(recourse_var_order):
+            raise ValueError(
+                f"Length of argument `scalar_rules` is {len(scalar_rules)} "
+                f"which does not match length {len(recourse_var_order)} "
+                f"of argument `recourse_var_order`."
+            )
+        for idx, rule in enumerate(scalar_rules):
+            if rule._num_uncertain_params != len(uncertain_param_order):
+                raise ValueError(
+                    "Number of uncertain parameters in scalar rule at index "
+                    f"{idx} is {rule._num_uncertain_params}, which does not "
+                    f"match length {len(uncertain_param_order)} of argument "
+                    "`uncertain_param_order`."
+                )
+
+        self._recourse_var_order = tuple(recourse_var_order)
+        self._uncertain_param_order = tuple(uncertain_param_order)
+        self._scalar_rules = tuple(scalar_rules)
+
+    def to_pyomo_expressions(self, blk):
+        """
+        Cast the decision rule `self` to Pyomo expressions
+        in the uncertain parameters.
+
+        Parameters
+        ----------
+        blk : BlockData
+            Block with the recourse variables and uncertain
+            parameters that can be retrieved using the
+            ComponentUIDs stored in `self`.
+
+        Returns
+        -------
+        ComponentMap[VarData, SumExpression]
+            Each entry maps a recourse variable to a
+            corresponding expression for the decision rule
+            used to approximate that variable's adjustability
+            to the uncertain parameters.
+        """
+        recourse_vars = [
+            rec_cuid.find_component_on(blk) for rec_cuid in self._recourse_var_order
+        ]
+        uncertain_params = [
+            param_cuid.find_component_on(blk)
+            for param_cuid in self._uncertain_param_order
+        ]
+        return ComponentMap(
+            (rec_var, self._scalar_rules[idx].to_pyomo_expression(uncertain_params))
+            for idx, rec_var in enumerate(recourse_vars)
+        )
+
+
+def assemble_final_decision_rule(working_blk, config):
+    """
+    Assemble final DR coefficients.
+
+    Parameters
+    ----------
+    working_blk : BlockData
+        Preprocessed working model block, such as a scenario
+        block of the master model.
+    config : ConfigDict
+        PyROS solver options.
+
+    Returns
+    -------
+    final_decision_rule : PolynomialDecisionRule
+        Final decision rule.
+    """
+    uncertain_params_set = ComponentSet(working_blk.uncertain_params)
+    effective_second_stage_vars_set = ComponentSet(
+        working_blk.effective_var_partitioning.second_stage_variables
+    )
+
+    dr_polynomials = []
+
+    param_to_idx_map = ComponentMap(
+        (param, idx) for idx, param in enumerate(uncertain_params_set)
+    )
+    for ss_idx, working_ss_var in enumerate(
+        working_blk.user_var_partitioning.second_stage_variables
+    ):
+        # nonadjustable second-stage vars follow static decision rules
+        if working_ss_var not in effective_second_stage_vars_set:
+            dr_polynomials.append(
+                _ScalarDRPolynomial(
+                    num_uncertain_params=len(uncertain_params_set),
+                    terms={(): working_ss_var.value},
+                )
+            )
+            continue
+
+        # get decision rule coefficients for adjustable variables
+        polynomial_terms = {}
+        indexed_dr_var = working_blk.eff_ss_var_to_dr_var_map[working_ss_var]
+        for dr_vdata in indexed_dr_var.values():
+            dr_monomial_params = working_blk.dr_var_to_param_combo_map[dr_vdata]
+            param_idx_tup = tuple(
+                param_to_idx_map[param] for param in dr_monomial_params
+            )
+            polynomial_terms[param_idx_tup] = dr_vdata.value
+        dr_polynomials.append(
+            _ScalarDRPolynomial(len(uncertain_params_set), polynomial_terms)
+        )
+
+    return PolynomialDecisionRule(
+        recourse_var_order=tuple(
+            ComponentUID(var) for var in config.second_stage_variables
+        ),
+        uncertain_param_order=tuple(
+            ComponentUID(param) for param in config.uncertain_params
+        ),
+        scalar_rules=tuple(dr_polynomials),
+    )
+
+
 def load_final_solution(model_data, master_soln, original_user_var_partitioning):
     """
     Load variable values from the master problem to the
@@ -3203,11 +3402,24 @@ def load_final_solution(model_data, master_soln, original_user_var_partitioning)
 
     Parameters
     ----------
+    model_data : ModelData
+        Fully preprocessed model data object.
     master_soln : MasterResults
         Master solution object, containing the master model.
     original_user_var_partitioning : VariablePartitioning
         User partitioning of the variables of the original
         model.
+
+    Returns
+    -------
+    final_decision_rule : PolynomialDecisionRule
+        Final decision rule (i.e., recourse policy) found by the
+        PyROS solver.
+    worst_case_param_vals : ComponentMap[ParamData, float]
+        An uncertain parameter realization that induces the worst-case
+        objective function value.
+        Each entry maps an uncertain parameter of the original
+        user-provided model to its value in the worst-case realization.
     """
     config = model_data.config
     if config.objective_focus == ObjectiveType.nominal:
@@ -3230,6 +3442,17 @@ def load_final_solution(model_data, master_soln, original_user_var_partitioning)
     )
     for orig_var, master_blk_var in zip(original_model_vars, master_soln_vars):
         orig_var.set_value(master_blk_var.value, skip_validation=True)
+
+    worst_case_param_vals = ComponentMap(
+        (orig_param, param.value)
+        for orig_param, param in zip(
+            config.uncertain_params, soln_master_blk.uncertain_params
+        )
+    )
+
+    final_decision_rule = assemble_final_decision_rule(soln_master_blk, config)
+
+    return final_decision_rule, worst_case_param_vals
 
 
 def write_subproblem(model, fname, config):

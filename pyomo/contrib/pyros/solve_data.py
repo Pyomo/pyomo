@@ -30,6 +30,15 @@ class ROSolveResults:
         Final objective function value to report.
     pyros_termination_condition : pyrosTerminationCondition, optional
         PyROS-specific termination condition.
+    decision_rule : PolynomialDecisionRule, optional
+        Final decision rule (i.e., recourse policy) found by the
+        PyROS solver.
+    worst_case_param_vals : ComponentMap, optional
+        An uncertain parameter realization that induces the worst-case
+        objective function value for the solution that is returned.
+        If the PyROS solver was called with a nominal objective
+        focus, then this is set to the nominal uncertain parameter
+        realization.
 
     Attributes
     ----------
@@ -47,6 +56,19 @@ class ROSolveResults:
         the value of the worst-case objective function is reported.
     pyros_termination_condition : pyrosTerminationCondition
         Indicator of the manner of termination.
+    decision_rule : PolynomialDecisionRule or None
+        Final decision rule (i.e., recourse policy) found by the
+        PyROS solver.
+        If no decision rule is found, then this attribute is set to None.
+    worst_case_param_vals : ComponentMap or None
+        An uncertain parameter realization that induces the worst-case
+        objective function value for the solution that is returned.
+        If the PyROS solver was called with a nominal objective
+        focus, then this is set to the nominal uncertain parameter
+        realization.
+        If, because a robust solution to the problem was not found,
+        a worst-case realization cannot be determined,
+        then this attribute is set to None.
     """
 
     def __init__(
@@ -56,6 +78,8 @@ class ROSolveResults:
         time=None,
         final_objective_value=None,
         pyros_termination_condition=None,
+        decision_rule=None,
+        worst_case_param_vals=None,
     ):
         """Initialize self (see class docstring)."""
         self.config = config
@@ -63,6 +87,8 @@ class ROSolveResults:
         self.time = time
         self.final_objective_value = final_objective_value
         self.pyros_termination_condition = pyros_termination_condition
+        self.decision_rule = decision_rule
+        self.worst_case_param_vals = worst_case_param_vals
 
     def __str__(self):
         """
