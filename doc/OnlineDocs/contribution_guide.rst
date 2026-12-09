@@ -1,3 +1,5 @@
+.. _contribution_guide:
+
 Contributing to Pyomo
 =====================
 
