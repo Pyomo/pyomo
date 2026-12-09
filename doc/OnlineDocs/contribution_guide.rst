@@ -34,7 +34,7 @@ we encourage modular/targeted commits with descriptive commit messages.
 Use of Generative AI
 ++++++++++++++++++++
 
-The prevelance and widespread adoption of generative AI tools has placed
+The prevalence and widespread adoption of generative AI tools has placed
 an unsustainable burden on the Pyomo Development Team.  The team is
 eager to work with interested developers, but not their chatbots or
 agents.  We strongly encourage interested contributors to reach out to
