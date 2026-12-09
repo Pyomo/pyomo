@@ -83,13 +83,13 @@ policy will be updated regularly based on our observations.
 Coding Standards
 ++++++++++++++++
 
-    * Formatted using `black <https://black.readthedocs.io/en/stable/>`_
-    * Passes spell checks using `typos <https://github.com/crate-ci/typos>`_
-    * Adhere to Pyomo's :ref:`development_principles`
-    * No use of ``__author__``
-    * Inside ``pyomo.contrib``: Contact information for the contribution
-      maintainer (such as a Github ID) should be included in the Sphinx
-      documentation
+* Formatted using `black <https://black.readthedocs.io/en/stable/>`_
+* Passes spell checks using `typos <https://github.com/crate-ci/typos>`_
+* Adhere to Pyomo's :ref:`development_principles`
+* No use of ``__author__``
+* Inside ``pyomo.contrib``: Contact information for the contribution
+  maintainer (such as a Github ID) should be included in the Sphinx
+  documentation
 
 The first step of Pyomo's GitHub Actions workflow is to run
 `black <https://black.readthedocs.io/en/stable/>`_ and a
@@ -121,9 +121,9 @@ extension enabled. For API documentation we use one of these
 but we prefer the NumPy standard. Whichever you choose, we require
 compliant docstrings for:
 
-    * Modules
-    * Public and Private Classes
-    * Public and Private Functions
+* Modules
+* Public and Private Classes
+* Public and Private Functions
 
 We also encourage you to include examples, especially for new features
 and contributions to ``pyomo.contrib``.
@@ -299,19 +299,19 @@ number of clearly defined namespaces. Contributors should place new
 functionality according to its intended stability and maintenance
 expectations:
 
-* ``pyomo.addons`` – For mostly stable, supported extensions that build on
+* :mod:`pyomo.addons` – For mostly stable, supported extensions that build on
   the Pyomo core. These packages are maintained by dedicated
   contributors, follow Pyomo's coding and testing standards, and adhere
   to the same backwards compatibility and deprecation policies as the
   rest of the codebase.
 
-* ``pyomo.devel`` – For experimental or rapidly evolving
+* :mod:`pyomo.devel` – For experimental or rapidly evolving
   contributions. These modules serve as early experimentation for research ideas,
   prototypes, or specialized modeling components. Functionality under
   this namespace may change or be removed between releases without
   deprecation warnings.
 
-* ``pyomo.unsupported`` - For contributions that no longer have an active
+* :mod:`pyomo.unsupported` - For contributions that no longer have an active
   maintainer nor any future development plans. Functionality under this namespace
   may not work and is **NOT** tested through the standard test harness.
 
@@ -516,14 +516,14 @@ In order to push the changes in your local branch to a branch on your fork, use
 When you have completed all the changes and are ready for a pull request, make
 sure all the changes have been pushed to the branch <branch_name> on your fork.
 
-    * visit https://github.com/<username>/pyomo.
-    * Just above the list of files and directories in the repository,
-      you should see a button that says "Branch: main". Click on
-      this button, and choose the correct branch.
-    * Click the "New pull request" button just to the right of the
-      "Branch: <branch_name>" button.
-    * Fill out the pull request template and click the green "Create
-      pull request" button.
+* visit https://github.com/<username>/pyomo.
+* Just above the list of files and directories in the repository,
+  you should see a button that says "Branch: main". Click on
+  this button, and choose the correct branch.
+* Click the "New pull request" button just to the right of the
+  "Branch: <branch_name>" button.
+* Fill out the pull request template and click the green "Create
+  pull request" button.
 
 At times during your development, you may want to merge changes from
 the Pyomo main development branch into the feature branch on your
@@ -535,31 +535,31 @@ Using GitHub UI to merge Pyomo main into a branch on your fork
 To update your fork, you will actually be merging a pull-request from
 the head Pyomo repository into your fork.
 
-    * Visit https://github.com/Pyomo/pyomo.
-    * Click on the "New pull request" button just above the list of
-      files and directories.
-    * You will see the title "Compare changes" with some small text
-      below it which says "Compare changes across branches, commits,
-      tags, and more below. If you need to, you can also compare
-      across forks." Click the last part of this: "compare across
-      forks".
-    * You should now see four buttons just below this: "base
-      repository: Pyomo/pyomo", "base: main", "head repository:
-      Pyomo/pyomo", and "compare: main". Click the leftmost button
-      and choose "<username>/Pyomo".
-    * Then click the button which is second to the left, and choose
-      the branch which you want to merge Pyomo main into. The four
-      buttons should now read: "base repository: <username>/pyomo",
-      "base: <branch_name>", "head repository: Pyomo/pyomo", and
-      "compare: main". This is setting you up to merge a pull-request
-      from Pyomo's main branch into your fork's <branch_name> branch.
-    * You should also now see a pull request template. If you fill out
-      the pull request template and click "Create pull request", this
-      will create a pull request which will update your fork and
-      branch with any changes that have been made to the main branch
-      of Pyomo.
-    * You can then merge the pull request by clicking the green "Merge
-      pull request" button from your fork on GitHub.
+* Visit https://github.com/Pyomo/pyomo.
+* Click on the "New pull request" button just above the list of
+  files and directories.
+* You will see the title "Compare changes" with some small text
+  below it which says "Compare changes across branches, commits,
+  tags, and more below. If you need to, you can also compare
+  across forks." Click the last part of this: "compare across
+  forks".
+* You should now see four buttons just below this: "base
+  repository: Pyomo/pyomo", "base: main", "head repository:
+  Pyomo/pyomo", and "compare: main". Click the leftmost button
+  and choose "<username>/Pyomo".
+* Then click the button which is second to the left, and choose
+  the branch which you want to merge Pyomo main into. The four
+  buttons should now read: "base repository: <username>/pyomo",
+  "base: <branch_name>", "head repository: Pyomo/pyomo", and
+  "compare: main". This is setting you up to merge a pull-request
+  from Pyomo's main branch into your fork's <branch_name> branch.
+* You should also now see a pull request template. If you fill out
+  the pull request template and click "Create pull request", this
+  will create a pull request which will update your fork and
+  branch with any changes that have been made to the main branch
+  of Pyomo.
+* You can then merge the pull request by clicking the green "Merge
+  pull request" button from your fork on GitHub.
 
 .. _forksremotes:
 
