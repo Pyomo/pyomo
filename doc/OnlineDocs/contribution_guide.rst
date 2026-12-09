@@ -7,7 +7,7 @@ We welcome all contributions including bug fixes, feature enhancements,
 and documentation improvements. Pyomo manages source code contributions
 via GitHub pull requests (PRs).
 
-.. note::
+.. important::
 
    In response to the recent volume of (mostly AI-generated) PRs, the
    Pyomo project currently only accepts PRs from known collaborators.
