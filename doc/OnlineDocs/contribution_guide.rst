@@ -5,6 +5,16 @@ We welcome all contributions including bug fixes, feature enhancements,
 and documentation improvements. Pyomo manages source code contributions
 via GitHub pull requests (PRs).
 
+.. note::
+
+   In response to the recent volume of (mostly AI-generated) PRs, the
+   Pyomo project currently only accepts PRs from known collaborators.
+   We welcome any and all interested developers to join as
+   collaborators: simply attend a Developers' call and request to be added.
+
+   The Developers' Calls are held on Tuesdays from 12:30 - 14:00 (MT).
+   Please contact wg-pyomo@sandia.gov to request call-in information.
+
 .. contents::
    :local:
 
