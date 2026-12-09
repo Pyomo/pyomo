@@ -21,6 +21,55 @@ We do not squash and merge PRs so all commits in your branch will appear
 in the main history. In addition to well-documented PR descriptions,
 we encourage modular/targeted commits with descriptive commit messages.
 
+Use of Generative AI
+++++++++++++++++++++
+
+The prevelance and widespread adoption of generative AI tools has placed
+an unsustainable burden on the Pyomo Development Team.  The team is
+eager to work with interested developers, but not their chatbots or
+agents.  We strongly encourage interested contributors to reach out to
+the team, join the Developers' Calls, and contribute pull requests.  The
+following guidelines summarize the project's policy toward the use of
+generative / agentic AI:
+
+1. Pyomo contributors are welcome to use AI-assisted coding tools (e.g.,
+   Copilot/Codex) to draft code, tests, documentation, and commit
+   messages. However, the author remains fully responsible for the
+   correctness, security, licensing compliance, and maintainability of
+   every changed line and must be prepared to explain design choices and
+   review changed code personally before submitting.
+
+2. To help us review efficiently, contributors must disclose whether and
+   how AI tools were used and highlight any areas of uncertainty or
+   where they want focused reviewer feedback.
+
+3. PRs with substantial AI-generated portions require significantly more
+   reviewer time (including extra scrutiny of tests) and may therefore
+   take longer to review and/or be deprioritized.  The more time and effort
+   that contributors invest in developing their contribution and
+   engaging with the team, the more time the team is willing to invest
+   in the PR.
+
+4. The use of PR and issue templates is mandatory and contributions that
+   do not use the templates will be closed.
+
+5. PRs with unresponsive authors (e.g., not responding promptly
+   on the PR, coordinating by email, or participating in developer
+   calls) may be closed without incorporation.
+
+6. The use of an AI agent to autonomously open, or comment on, PRs or
+   issues is not permitted.  When interacting with maintainers, do
+   not use AI to speak for you.  The Pyomo Developers want to interact
+   with humans, not chatbots. We reserve the right to close - *without
+   review* - PRs and issues we deem to be "AI slop".
+
+7. Contributors and any agent(s) they leverage *must* read and follow the
+   Pyomo :ref:`development_principles`.
+
+We recognize that generative AI tools are rapidly evolving and this AI contribution
+policy will be updated regularly based on our observations.
+
+
 Coding Standards
 ++++++++++++++++
 
@@ -158,40 +207,6 @@ For example, assume Python 3.A is declared end-of-life while Pyomo is on
 version 6.3.Y. After the release of Pyomo 6.3.(Y+1), Python 3.A will be removed,
 and the next Pyomo release will be 6.4.0.
 
-Use of Generative AI
-++++++++++++++++++++
-
-Pyomo contributors are welcome to use AI-assisted coding tools (e.g., Copilot/Codex) to
-draft code, tests, documentation, and commit messages. However, the author remains fully
-responsible for the correctness, security, licensing compliance, and maintainability of
-every changed line and must be prepared to explain design choices and review changed
-code personally before submitting. The use of PR and issue templates is mandatory and
-contributions that do not use the templates will be closed.
-
-PRs with substantial AI-generated portions often require significantly more reviewer
-time (including extra scrutiny of tests) and may therefore take longer to review or be
-deprioritized, especially when the author is not actively engaging with maintainers
-(e.g., responding promptly on the PR, coordinating by email, or participating in
-developer calls). To help us review efficiently, contributors must disclose whether and
-how AI tools were used and highlight any areas of uncertainty or where they want focused
-reviewer feedback.
-
-The use of an AI agent to autonomously open, or comment on, PRs or issues is not
-permitted. When interacting with maintainers please do not use AI to speak for you.
-The Pyomo Developers want to interact with humans, not chatbots. We reserve the right
-to close without review PRs and issues we deem to be "AI slop".
-
-We recognize that generative AI tools are rapidly evolving and this AI contribution
-policy will be updated regularly based on our observations. The following list includes
-specific items we are seeing with AI-generated code contributions and our expectations:
-
-    * **Use of ``mock`` in unit tests is prohibited**: We do not allow the use of ``mock``
-      in our unit tests unless the developer can provide solid justification as to its
-      necessity. We have observed that AI-generated unit tests excessively use ``mock`` to
-      write weak tests that ignore the broader context of the code being tested.
-    * **Keep comments concise and curated**: Humans are reading every comment on every
-      PR and issue. Help us out by keeping comments short and direct.
- 
 Review Process
 --------------
 
