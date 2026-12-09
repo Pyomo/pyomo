@@ -6,9 +6,9 @@ Development Principles
 The Pyomo development team follows a set of development principles.
 In order to promote overall transparency, this page is intended to document
 those principles to the best of our ability, for users and potential
-contributors alike. Please also review Pyomo's recent publication
+contributors alike. Please also review Pyomo's publication [MHJ+25]_
 on the history of its development for a holistic view into the changes
-of these principles over time [MHJ+25]_.
+of these principles over time.
 
 .. contents::
    :depth: 2
@@ -25,7 +25,7 @@ Pyomo book [PyomoBookIII]_ ("The Book") as our public API commitment.
 The interfaces and APIs appearing in The Book
 will be supported (although possibly in a deprecated form) until
 the next major Pyomo release, which will generally coincide with a
-new edition of the book.
+new edition of The Book.
 
 This commitment ensures that teaching materials, training resources, and
 long-term codebases built following those examples will remain valid across an
@@ -35,8 +35,8 @@ Core APIs
 +++++++++
 
 Functionality that is part of the Pyomo source tree but not explicitly
-included in the book is also expected to be stable if it resides outside
-the ``pyomo.addons``, ``pyomo.devel``, and ``pyomo.unsupported`` namespaces.
+included in The Book is also expected to be stable if it resides outside
+the :mod:`pyomo.addons`, :mod:`pyomo.devel`, and :mod:`pyomo.unsupported` namespaces.
 This functionality is referred to as "core" by the Pyomo development team.
 
 When changes to core APIs become necessary, we will endeavor to follow one
@@ -67,31 +67,31 @@ adapt gradually without abrupt breakage.
 Stable Extensions
 +++++++++++++++++
 
-The ``pyomo.addons`` namespace contains extensions that are intended to be
+The :mod:`pyomo.addons` namespace contains extensions that are intended to be
 **mostly stable and reliable for downstream use**, while remaining
 outside the Pyomo core.
 
-Functionality in ``pyomo.addons`` is expected to follow Pyomo's coding,
+Functionality in :mod:`pyomo.addons` is expected to follow Pyomo's coding,
 testing, documentation, and backward-compatibility standards. While not
 held to the same guarantees as core APIs or Book-published interfaces,
-users should be able to rely on ``pyomo.addons`` functionality across
+users should be able to rely on :mod:`pyomo.addons` functionality across
 minor Pyomo releases.
 
 Experimental Functionality
 ++++++++++++++++++++++++++
 
-The ``pyomo.devel`` namespace contains experimental or rapidly evolving
+The :mod:`pyomo.devel` namespace contains experimental or rapidly evolving
 functionality intended for active research, prototyping, and early-stage
 development.
 
-APIs under ``pyomo.devel`` may change or be removed between releases
+APIs under :mod:`pyomo.devel` may change or be removed between releases
 without deprecation warnings. Users should not rely on functionality in
 this namespace for production workflows.
 
 Unsupported Functionality
 +++++++++++++++++++++++++
 
-The ``pyomo.unsupported`` namespace contains code that no longer has an
+The :mod:`pyomo.unsupported` namespace contains code that no longer has an
 active maintainer or future development plans.
 
 Functionality under this namespace may not work and is **NOT** routinely
@@ -102,13 +102,13 @@ Historical Note
 ^^^^^^^^^^^^^^^
 
 Earlier versions of Pyomo placed all experimental and non-core
-functionality under a single namespace, ``pyomo.contrib``. While this
+functionality under a single namespace, :mod:`pyomo.contrib`. While this
 approach enabled rapid sharing of new modeling tools and research code,
 it made it difficult for users to distinguish between stable,
 maintained functionality and experimental or unsupported features.
 
-The new namespace structure (``pyomo.addons``, ``pyomo.devel``, and
-``pyomo.unsupported``) has been introduced to provide clearer signals about
+The new namespace structure (:mod:`pyomo.addons`, :mod:`pyomo.devel`, and
+:mod:`pyomo.unsupported`) has been introduced to provide clearer signals about
 stability, maintenance expectations, and compatibility guarantees, while
 preserving Pyomo's long-standing support for community-driven development.
 
@@ -147,19 +147,20 @@ Pyomo test harness (``pytest pyomo``) must run without error/failure if any
 optional dependencies are missing (except for the dependencies required by
 the ``tests`` :ref:`dependency group <dependency_groups>`).
 
-Pyomo makes extensive use of :py:func:`attempt_import()` to support the
+Pyomo makes extensive use of
+:py:func:`~pyomo.common.dependencies.attempt_import()` to support the
 standardized and convenient use of optional dependencies. Further, many
 common dependencies are directly importable through
-``pyomo.common.dependencies`` without immediately triggering the dependency
-import; for example::
+``pyomo.common.dependencies`` without immediately triggering the
+dependency import; for example::
 
    # Importing numpy from dependencies does not trigger the import
    from pyomo.common.dependencies import numpy as np, numpy_available
-   
+
    # but testing the availability or using the module will trigger the import
    if numpy_available:
       a = np.array([1, 2, 3])
-   
+
 
 .. _dependency_groups:
 

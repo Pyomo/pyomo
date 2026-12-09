@@ -11,7 +11,7 @@ via GitHub pull requests (PRs).
 Contribution Requirements
 -------------------------
 
-A PR should be 1 set of related changes. PRs for large-scale
+A PR should be one set of related changes. PRs for large-scale
 non-functional changes (i.e. PEP8, comments) should be
 separated from functional changes. This simplifies the review process
 and ensures that functional changes aren't obscured by large amounts of
@@ -190,18 +190,21 @@ active development may be marked 'stale' and closed.
    reduce our CI backlog. Please make use of the provided
    branch test suite for evaluating / testing draft functionality.
 
+.. _python_version_policy:
+
 Python Version Support
 ++++++++++++++++++++++
 
-By policy, Pyomo supports and tests the currently supported Python versions,
+By policy, Pyomo supports and tests all currently supported Python versions,
 as can be seen on `Status of Python Versions <https://devguide.python.org/versions/>`_.
 It is expected that tests will pass for all of the supported and tested
 versions of Python, unless otherwise stated.
 
-At the time of the first Pyomo release after the end-of-life of a minor Python
-version, we will remove testing and support for that Python version.
-
-This will also result in a bump in the minor Pyomo version.
+Pyomo will support a Python version (*major.minor* series) through the
+first Pyomo release after the end-of-life of that Python version.  After
+that point, we will remove testing and official support for that Python version.
+Removing support for a Python version will also result in a bump in the
+minor Pyomo version in the subsequent release.
 
 For example, assume Python 3.A is declared end-of-life while Pyomo is on
 version 6.3.Y. After the release of Pyomo 6.3.(Y+1), Python 3.A will be removed,
