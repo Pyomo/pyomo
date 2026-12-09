@@ -31,6 +31,25 @@ We do not squash and merge PRs so all commits in your branch will appear
 in the main history. In addition to well-documented PR descriptions,
 we encourage modular/targeted commits with descriptive commit messages.
 
+Legal Acknowledgment
+++++++++++++++++++++
+
+Contributions to Pyomo must affirm the following Legal Acknowledgment:
+
+.. admonition:: Legal Acknowledgment
+
+   By contributing to this software project, I have read the
+   :ref:`Contribution Guide <contribution_guide>` and agree to the
+   following terms and conditions for my contribution:
+
+   1. I agree my contributions are submitted under the BSD license.
+
+   2. I represent I am authorized to make the contributions and grant the
+      license. If my employer has rights to intellectual property that
+      includes these contributions, I represent that I have received
+      permission to make contributions and grant the required license on
+      behalf of that employer.
+
 Use of Generative AI
 ++++++++++++++++++++
 
