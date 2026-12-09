@@ -220,6 +220,20 @@ For example, assume Python 3.A is declared end-of-life while Pyomo is on
 version 6.3.Y. After the release of Pyomo 6.3.(Y+1), Python 3.A will be removed,
 and the next Pyomo release will be 6.4.0.
 
+Work on Forks and Branches
+++++++++++++++++++++++++++
+
+All Pyomo development should be done on branches in forks of the Pyomo
+repository.  No development work will occur in the main repository, and, with
+few exceptions, the project repository (https://github.com/Pyomo/pyomo)
+will only have a single branch (``main``).  We *strongly* discourage
+developers from developing on their ``main`` branch or from opening PRs
+into the project repository from their ``main`` branch.
+
+A :doc:`brief primer on working with forks and branches
+<reference/forks>` is available in the References section.
+
+
 Review Process
 --------------
 
