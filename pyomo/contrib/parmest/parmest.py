@@ -2926,20 +2926,35 @@ class Estimator:
         defined.
         """
         obj = np.asarray(obj, dtype=float)
-        if self.regularization is not None or not isinstance(
-            self.obj_function, ObjectiveType
-        ):
+        if not isinstance(self.obj_function, ObjectiveType):
             logger.warning(
                 "profile_likelihood: lr_stat is only defined for the 'SSE' and "
-                "'SSE_weighted' objectives without regularization, so it is "
-                "set to NaN."
+                "'SSE_weighted' objectives, so it is set to NaN."
             )
             return np.full(obj.shape, np.nan)
 
         # The objective is half the weighted SSE averaged over the S
-        # experiments, so 2 * S * obj is the weighted SSE
+        # experiments, so 2 * S * obj is the weighted SSE. With L2
+        # regularization the objective also holds half the penalty, so
+        # 2 * S * (obj - obj_hat) is the change in -2 log posterior for the
+        # Gaussian prior that the estimate uses: a profile posterior, whose
+        # intervals are credible intervals conditional on the prior.
         if self.obj_function == ObjectiveType.SSE_weighted:
             return 2.0 * len(self.exp_list) * (obj - obj_hat)
+
+        # SSE with L2: the penalty is weighed against residuals that are not
+        # scaled by the measurement error (as if sigma = 1), while profiling
+        # sigma out would need the penalty scaled by sigma^2. Neither a
+        # likelihood ratio nor a posterior ratio follows from obj.
+        if self.regularization is not None:
+            logger.warning(
+                "profile_likelihood: with the 'SSE' objective and "
+                "regularization, the prior is weighed against residuals that "
+                "are not scaled by the measurement error (as if sigma = 1), so "
+                "lr_stat is not defined and is set to NaN. Supply the "
+                "measurement errors and use 'SSE_weighted'."
+            )
+            return np.full(obj.shape, np.nan)
 
         # SSE: the variance is profiled out, and the likelihood is unbounded
         # at a perfect fit
@@ -3222,8 +3237,12 @@ class Estimator:
             return_theta_paths is True, one column per theta name. For S
             experiments with N residuals, lr_stat is 2 * S * (obj - obj_hat)
             for "SSE_weighted" and N * log(obj / obj_hat) for "SSE" (variance
-            profiled out); it is NaN for other objectives, with
-            regularization, or for "SSE" when obj_hat is 0.
+            profiled out); it is NaN for other objectives, for "SSE" with
+            regularization, or for "SSE" when obj_hat is 0. With
+            "SSE_weighted" and L2 regularization, lr_stat is twice the change
+            in the negative log posterior for the prior that the estimate
+            uses (a profile posterior), so the intervals are credible
+            intervals conditional on that prior, not confidence intervals.
         intervals: pd.DataFrame
             Profile confidence interval of each theta, indexed by
             ``profiled_theta`` and ``alpha``, with columns ``theta_hat``,

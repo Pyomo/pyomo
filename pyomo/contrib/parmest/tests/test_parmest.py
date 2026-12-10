@@ -1364,8 +1364,79 @@ class TestRooneyBiegler(unittest.TestCase):
             prof, _, _, _ = pest.profile_likelihood("asymptote", grid=[18.0, 21.0])
         self.assertIn(
             "profile_likelihood: lr_stat is only defined for the 'SSE' and "
-            "'SSE_weighted' objectives without regularization, so it is set to "
-            "NaN.",
+            "'SSE_weighted' objectives, so it is set to NaN.",
+            LOG.getvalue(),
+        )
+        self.assertTrue(prof["success"].all())
+        self.assertTrue(prof["lr_stat"].isna().all())
+
+    def _l2_prior(self):
+        """
+        Gaussian prior for the L2 tests: mean theta_ref and precision
+        prior_FIM, centered away from the unregularized estimate so that it
+        moves the profile
+        """
+        prior_FIM = pd.DataFrame(
+            [[0.5, 0.0], [0.0, 10.0]],
+            index=["asymptote", "rate_constant"],
+            columns=["asymptote", "rate_constant"],
+        )
+        theta_ref = {"asymptote": 18.0, "rate_constant": 0.6}
+        return prior_FIM, theta_ref
+
+    def test_profile_lr_stat_with_l2_is_profile_posterior(self):
+        sigma = 0.5
+        prior_FIM, theta_ref = self._l2_prior()
+        pest = self._estimator(
+            obj_function="SSE_weighted",
+            measure_error=sigma,
+            regularization="L2",
+            prior_FIM=prior_FIM,
+            theta_ref=theta_ref,
+        )
+        with LoggingIntercept(level=logging.WARNING) as LOG:
+            prof, intervals, theta_hat, _ = pest.profile_likelihood(
+                "asymptote", grid=[16.0, 18.0, 22.0]
+            )
+        self.assertNotIn("lr_stat", LOG.getvalue())
+        self.assertTrue(prof["success"].all())
+
+        # Independent calculation: -2 log posterior is SSR / sigma^2 plus the
+        # prior quadratic form. The objective adds the penalty once per
+        # experiment, so the prior precision is S * prior_FIM.
+        t = self.data["hour"].to_numpy(float)
+        y = self.data["y"].to_numpy(float)
+        P = prior_FIM.to_numpy(float)
+        ref = np.array([theta_ref["asymptote"], theta_ref["rate_constant"]])
+        S = len(y)
+
+        def neg2_log_posterior(a, b):
+            ssr = np.sum((y - a * (1 - np.exp(-b * t))) ** 2)
+            d = np.array([a, b]) - ref
+            return ssr / sigma**2 + S * d @ P @ d
+
+        hat = neg2_log_posterior(theta_hat["asymptote"], theta_hat["rate_constant"])
+        expected = np.array(
+            [
+                neg2_log_posterior(a, b) - hat
+                for a, b in zip(prof["asymptote"], prof["rate_constant"])
+            ]
+        )
+        np.testing.assert_allclose(prof["lr_stat"], expected, rtol=1e-6, atol=1e-8)
+
+    def test_profile_lr_stat_undefined_for_sse_with_l2(self):
+        prior_FIM, theta_ref = self._l2_prior()
+        pest = self._estimator(
+            regularization="L2", prior_FIM=prior_FIM, theta_ref=theta_ref
+        )
+        with LoggingIntercept(level=logging.WARNING) as LOG:
+            prof, _, _, _ = pest.profile_likelihood("asymptote", grid=[18.0, 21.0])
+        self.assertIn(
+            "profile_likelihood: with the 'SSE' objective and regularization, "
+            "the prior is weighed against residuals that are not scaled by the "
+            "measurement error (as if sigma = 1), so lr_stat is not defined and "
+            "is set to NaN. Supply the measurement errors and use "
+            "'SSE_weighted'.",
             LOG.getvalue(),
         )
         self.assertTrue(prof["success"].all())
