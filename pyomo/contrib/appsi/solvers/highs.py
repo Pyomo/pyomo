@@ -97,8 +97,12 @@ class _MutableVarBounds:
 
 
 class _MutableLinearCoefficient:
-    def __init__(self, pyomo_con, pyomo_var_id, con_map, var_map, expr, highs):
+    def __init__(
+        self, pyomo_con, pyomo_var_id, con_map, var_map, expr, highs, current_value
+    ):
         self.expr = expr
+        # value of the coefficient in the HiGHS model (0 if it was not added)
+        self.current_value = current_value
         self.highs = highs
         self.pyomo_var_id = pyomo_var_id
         self.pyomo_con = pyomo_con
@@ -106,9 +110,15 @@ class _MutableLinearCoefficient:
         self.var_map = var_map
 
     def update(self):
+        new_value = value(self.expr)
+        # Skip unchanged coefficients: besides saving the call, HiGHS
+        # warns when setting to 0 a coefficient that is not in the matrix
+        if new_value == self.current_value:
+            return
         row_ndx = self.con_map[self.pyomo_con]
         col_ndx = self.var_map[self.pyomo_var_id]
-        self.highs.changeCoeff(row_ndx, col_ndx, value(self.expr))
+        self.highs.changeCoeff(row_ndx, col_ndx, new_value)
+        self.current_value = new_value
 
 
 class _MutableObjectiveCoefficient:
@@ -446,6 +456,7 @@ class Highs(PersistentBase, PersistentSolver):
                         var_map=self._pyomo_var_to_solver_var_map,
                         expr=coef,
                         highs=self._solver_model,
+                        current_value=coef_val,
                     )
                     if con not in self._mutable_helpers:
                         self._mutable_helpers[con] = list()
