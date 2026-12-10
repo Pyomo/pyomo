@@ -50,6 +50,34 @@ class TestBugs(unittest.TestCase):
         res = opt.solve(m)
         self.assertAlmostEqual(res.best_feasible_objective, -8)
 
+    def test_mutable_linear_coefficient_updates(self):
+        # Every change of a mutable coefficient on re-solve (0 -> 0,
+        # 0 -> nonzero, nonzero -> 0, nonzero -> other nonzero, unchanged),
+        # without the HiGHS warning on a coefficient set to 0 that is not
+        # in the matrix
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var([0, 1, 2], bounds=(0, 10))
+        m.p = pyo.Param([0, 1, 2], mutable=True, initialize={0: 0, 1: 1, 2: 0})
+        m.c = pyo.Constraint(expr=sum(m.p[i] * m.x[i] for i in m.x) <= 5)
+        m.obj = pyo.Objective(expr=-sum(m.x[i] for i in m.x), sense=pyo.minimize)
+
+        opt = Highs()
+        for p, obj, x in [
+            ((0, 1, 0), -25, (10, 5, 10)),
+            ((0, 2, 0), -22.5, (10, 2.5, 10)),
+            ((1, 2, 0), -15, (5, 0, 10)),
+            ((0, 0, 1), -25, (10, 10, 5)),
+            ((0, 0, 1), -25, (10, 10, 5)),
+        ]:
+            for i in m.p:
+                m.p[i].value = p[i]
+            with capture_output(capture_fd=True) as OUT:
+                opt.solve(m)
+            self.assertNotIn("changeCoeff", OUT.getvalue())
+            self.assertAlmostEqual(pyo.value(m.obj), obj)
+            for i in m.x:
+                self.assertAlmostEqual(m.x[i].value, x[i])
+
     def test_mutable_params_with_remove_vars(self):
         m = pyo.ConcreteModel()
         m.x = pyo.Var()
