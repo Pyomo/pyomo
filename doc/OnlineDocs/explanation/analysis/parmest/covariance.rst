@@ -147,36 +147,52 @@ e.g.,
     >>> cov_method = "reduced_hessian"
     >>> cov = pest.cov_est(method=cov_method)
 
-Singular Fisher information matrix
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Singular or indefinite Fisher information matrix
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The "finite_difference" and "automatic_differentiation_kaug" methods invert the Fisher
 information matrix (FIM), :math:`\boldsymbol{F} = \boldsymbol{V}_{\boldsymbol{\theta}}^{-1}`.
-If the FIM is singular, the covariance matrix is not defined: the data do not determine
-every parameter, or some combination of the parameters. In that case
+The covariance matrix is defined only if the FIM is positive definite. If the FIM is
+singular, the data do not determine every parameter, or some combination of the
+parameters. If it has a negative eigenvalue (it is not positive semi-definite), it is not a
+FIM at all: one computed from the model's sensitivities is positive semi-definite, so a
+negative eigenvalue points to the measurement errors, the estimated variance or the prior
+FIM. In either case, and if the FIM has non-finite entries,
 :class:`~pyomo.contrib.parmest.parmest.Estimator.cov_est` raises a ``RuntimeError`` that names
-the parameters in the least-determined direction, instead of returning a meaningless matrix.
+the parameters in the offending direction, instead of returning a meaningless matrix.
 
-Whether the FIM is singular must not depend on the units of the parameters. Changing the
-units of :math:`\theta_j` by a factor :math:`s_j` turns :math:`\boldsymbol{F}` into
+These tests must not depend on the units of the parameters. Changing the units of
+:math:`\theta_j` by a factor :math:`s_j` turns :math:`\boldsymbol{F}` into
 :math:`\boldsymbol{D}\boldsymbol{F}\boldsymbol{D}` with
-:math:`\boldsymbol{D} = \operatorname{diag}(s_j)`. This leaves the rank unchanged but
-rescales the singular values, so a numerical rank test on :math:`\boldsymbol{F}` itself can
-call a well-determined fit singular when the parameters differ by many orders of magnitude
-(for example, an Arrhenius prefactor near :math:`10^{9}` and an activation energy near
-:math:`10^{4}`). parmest therefore tests the rank of the FIM scaled to a unit diagonal:
+:math:`\boldsymbol{D} = \operatorname{diag}(s_j)`. This leaves the rank and the signs of the
+eigenvalues unchanged but rescales the eigenvalues, so a numerical test on
+:math:`\boldsymbol{F}` itself can call a well-determined fit singular when the parameters
+differ by many orders of magnitude (for example, an Arrhenius prefactor near :math:`10^{9}`
+and an activation energy near :math:`10^{4}`). parmest therefore tests the FIM scaled to a
+unit diagonal:
 
 .. math::
    \tilde{\boldsymbol{F}} = \boldsymbol{D}\boldsymbol{F}\boldsymbol{D}, \qquad
-   \boldsymbol{D} = \operatorname{diag}\left(F_{jj}^{-1/2}\right), \qquad
+   \boldsymbol{D} = \operatorname{diag}\left(|F_{jj}|^{-1/2}\right), \qquad
    \boldsymbol{V}_{\boldsymbol{\theta}} = \boldsymbol{D}\,\tilde{\boldsymbol{F}}^{-1}\boldsymbol{D}
 
-The scaled matrix :math:`\tilde{\boldsymbol{F}}` is the same for every choice of units, and
-its rank is computed with the default tolerance of ``numpy.linalg.matrix_rank``. This
+The scaled matrix :math:`\tilde{\boldsymbol{F}}` is the same for every choice of units. This
 diagonal scaling brings the condition number within a factor :math:`p` (the number of
 parameters) of the best diagonal scaling (van der Sluis, *Numerische Mathematik* 14,
-1969). A parameter with no information (:math:`F_{jj} = 0`) is always reported as singular.
-The "reduced_hessian" method does not use this test.
+1969). An eigenvalue of :math:`\tilde{\boldsymbol{F}}` counts as zero if it is below the
+default tolerance of ``numpy.linalg.matrix_rank`` relative to the largest eigenvalue, or if
+it is negative but within :math:`10^{-8}` of the largest eigenvalue, which is round-off from
+a singular matrix. A more negative eigenvalue means the FIM is not positive semi-definite. A
+parameter with no information (:math:`F_{jj} = 0`) is always reported as singular, and a
+negative :math:`F_{jj}` as not positive semi-definite.
+
+The "reduced_hessian" method computes the inverse of the reduced Hessian, which is the
+covariance matrix up to a positive factor, and applies the same tests to it scaled to a unit
+diagonal. Inversion keeps the signs of the eigenvalues and the condition number, so a
+negative eigenvalue means the reduced Hessian is not positive semi-definite: the estimate is
+not a local minimum of the objective, for example because the solver stopped at a saddle
+point. A ``RuntimeError`` is also raised if the solve for the inverse reduced Hessian does
+not terminate optimally.
 
 Bootstrapping
 -------------
