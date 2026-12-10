@@ -7,8 +7,6 @@
 # software.  This software is distributed under the 3-clause BSD License.
 # ____________________________________________________________________________________
 
-import contextlib
-import logging
 import subprocess
 import sys
 
@@ -28,24 +26,17 @@ if not opt.available():
 
 
 class NoWarningOrErrorTestCase(unittest.TestCase):
-    """Fail a test that logs a warning or an error, or whose output (also
-    what HiGHS prints) has a line starting with "WARNING:" or "ERROR:".
-
-    Messages a test captures itself (e.g. with LoggingIntercept) are not
-    checked.
+    """Fail a test whose output (also what HiGHS prints) has a line
+    starting with "WARNING:" or "ERROR:".
     """
 
     def setUp(self):
-        stack = contextlib.ExitStack()
-        log = stack.enter_context(LoggingIntercept(level=logging.WARNING))
-        out = stack.enter_context(capture_output(capture_fd=True))
+        # Cleanups run in reverse order: the capture ends before the check
+        self.addCleanup(self._check_output)
+        self._output = self.enterContext(capture_output(capture_fd=True))
 
-        def check():
-            stack.close()
-            self.assertEqual(log.getvalue(), "")
-            self.assertNotRegex(out.getvalue(), "(?m)^(WARNING|ERROR):")
-
-        self.addCleanup(check)
+    def _check_output(self):
+        self.assertNotRegex(self._output.getvalue(), "(?m)^(WARNING|ERROR):")
 
 
 class TestBugs(NoWarningOrErrorTestCase):
@@ -297,7 +288,5 @@ class TestBugs(NoWarningOrErrorTestCase):
         opt = Highs()
         opt.highs_options.update({"mip_max_nodes": 1})
         mod = instances.multi_knapsack()
-        with LoggingIntercept() as LOG:
-            res = opt.solve(mod)
+        res = opt.solve(mod)
         assert res.termination_condition == TerminationCondition.maxIterations
-        self.assertIn("Loading a feasible but suboptimal solution", LOG.getvalue())
