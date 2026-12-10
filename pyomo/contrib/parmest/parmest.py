@@ -1025,6 +1025,11 @@ class Estimator:
         estimate for a Gaussian prior with mean ``theta_ref`` and precision
         ``regularization_weight * prior_FIM``, and ``cov_est`` returns
         ``inv(sum_k FIM_k + regularization_weight * prior_FIM)``.
+        With ``obj_function="SSE"`` the residuals are not scaled by the
+        measurement error, so the penalty is weighed against them as if
+        sigma = 1, while ``cov_est`` treats ``prior_FIM`` as a precision
+        in the units of theta; the two agree only if sigma = 1, and a
+        warning is logged. Use ``"SSE_weighted"`` with measurement errors.
     """
 
     # The singledispatchmethod decorator is used here as a deprecation
@@ -1134,6 +1139,22 @@ class Estimator:
             self.prior_FIM = prior_FIM
             self.theta_ref = theta_ref
             self.regularization_weight = regularization_weight
+
+            # SSE does not scale the residuals by the measurement error, so
+            # the penalty is weighed against them as if sigma = 1, while
+            # cov_est adds the prior to a data FIM scaled by the estimated
+            # variance. The two treat the prior differently unless sigma = 1.
+            if self.obj_function == ObjectiveType.SSE:
+                logger.warning(
+                    "Estimator: with obj_function='SSE' and regularization='L2', "
+                    "the prior is weighed against residuals that are not scaled "
+                    "by the measurement error, as if sigma = 1, but cov_est "
+                    "adds regularization_weight * prior_FIM to a data FIM "
+                    "scaled by the estimated variance. The estimate and its "
+                    "covariance agree only if sigma = 1 in the units of the "
+                    "outputs. Supply the measurement errors and use "
+                    "obj_function='SSE_weighted'."
+                )
 
         else:
             raise ValueError(

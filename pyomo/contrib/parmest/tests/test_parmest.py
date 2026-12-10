@@ -7,6 +7,7 @@
 # software.  This software is distributed under the 3-clause BSD License.
 # ____________________________________________________________________________________
 
+import logging
 import sys
 import os
 import subprocess
@@ -29,6 +30,7 @@ from pyomo.common.dependencies import (
 
 parameterized, parameterized_available = attempt_import('parameterized')
 from pyomo.common.fileutils import this_file_dir
+from pyomo.common.log import LoggingIntercept
 from pyomo.contrib.parmest.experiment import Experiment
 from pyomo.contrib.pynumero.asl import AmplInterface
 
@@ -1758,6 +1760,36 @@ class TestRegularizationCore(unittest.TestCase):
 
         with pytest.raises(ValueError, match="prior_FIM must be provided"):
             parmest.Estimator(exp_list, obj_function="SSE", regularization="L2")
+
+    def test_l2_with_sse_warns_sigma_one(self):
+        exp_list = [self.LinearExperiment(1.0, 1.0)]
+        prior_fim = pd.DataFrame(
+            [[1.0, 0.0], [0.0, 1.0]],
+            index=["theta0", "theta1"],
+            columns=["theta0", "theta1"],
+        )
+        message = (
+            "Estimator: with obj_function='SSE' and regularization='L2', the "
+            "prior is weighed against residuals that are not scaled by the "
+            "measurement error, as if sigma = 1"
+        )
+
+        with LoggingIntercept(level=logging.WARNING) as LOG:
+            parmest.Estimator(
+                exp_list, obj_function="SSE", regularization="L2", prior_FIM=prior_fim
+            )
+        self.assertIn(message, LOG.getvalue())
+
+        # SSE_weighted scales the residuals, so the prior is a precision in
+        # the units of theta and no warning is logged
+        with LoggingIntercept(level=logging.WARNING) as LOG:
+            parmest.Estimator(
+                exp_list,
+                obj_function="SSE_weighted",
+                regularization="L2",
+                prior_FIM=prior_fim,
+            )
+        self.assertNotIn(message, LOG.getvalue())
 
     def test_user_specified_unsupported_regularization_raises(self):
         exp_list = [self.LinearExperiment(1.0, 1.0)]
