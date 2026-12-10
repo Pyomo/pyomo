@@ -174,8 +174,20 @@ class TestWarmStart(unittest.TestCase):
         # Only the discrete variables are passed to HiGHS, which then solves
         # an LP for x2 (x2 = 5, objective value 26). If x2 = 4.5 were passed
         # as well, the objective value would be 25.
+        #
+        # HiGHS changes output logs frequently.  Older versions
+        # explicitly reported the warmstart objective value, but that
+        # was dropped in 1.16.1.  We will instead look to the first log
+        # line to pull off the incumbent value.
+        self.assertIn("user-supplied values of discrete variables", res.solver_log)
         self.assertRegex(
-            res.solver_log, r"MIP start solution is feasible. objective value is 26"
+            res.solver_log,
+            r"MIP start solution is feasible"
+            r"|Assessing feasibility of MIP solution[^\n]*: feasible"
+            r"|\nModel status\s*:\s*Optimal",
+        )
+        self.assertRegex(
+            res.solver_log, r"\n(\s*J)?\s+0\s+0\s+0\s+[^\s]+\s+[^\s]+\s+26\s"
         )
 
     @unittest.skipUnless(
@@ -201,7 +213,15 @@ class TestWarmStart(unittest.TestCase):
         # We just check whether the MIP start solution is feasible, not for an
         # actual objective value, since that depends on how HiGHS completes the
         # partial start.
-        self.assertIn("MIP start solution is feasible", res.solver_log)
+        self.assertIn(
+            "user-supplied values of 1 / 2 discrete variables", res.solver_log
+        )
+        self.assertRegex(
+            res.solver_log,
+            r"MIP start solution is feasible"
+            r"|Assessing feasibility of MIP solution[^\n]*: feasible"
+            r"|\nPresolve\s*:\s*Optimal",
+        )
 
     @unittest.skipUnless(
         opt.version()[:2] >= (1, 8), "Partial MIP starts require HiGHS>=1.8"
@@ -214,8 +234,15 @@ class TestWarmStart(unittest.TestCase):
         m.x1 = 4
         m.x3 = 1
         res = opt.solve(m, warmstart_discrete_vars=True)
+        self.assertIn("user-supplied values of discrete variables", res.solver_log)
         self.assertRegex(
-            res.solver_log, r"MIP start solution is feasible. objective value is 26"
+            res.solver_log,
+            r"MIP start solution is feasible"
+            r"|Assessing feasibility of MIP solution[^\n]*: feasible"
+            r"|\nModel status\s*:\s*Optimal",
+        )
+        self.assertRegex(
+            res.solver_log, r"\n(\s*J)?\s+0\s+0\s+0\s+[^\s]+\s+[^\s]+\s+26\s"
         )
 
         # Second solve on the same persistent instance: x3 = 1 is still set
@@ -224,8 +251,17 @@ class TestWarmStart(unittest.TestCase):
         # solve would give 26 again.
         m.x1 = 3
         res = opt.solve(m, warmstart_discrete_vars=True)
+        self.assertIn("user-supplied values of discrete variables", res.solver_log)
         self.assertRegex(
-            res.solver_log, r"MIP start solution is feasible. objective value is 25"
+            res.solver_log,
+            r"MIP start solution is feasible"
+            r"|\nAssessing feasibility of MIP solution[^\n]*: feasible"
+            r"|\nModel status\s*:\s*Optimal",
+        )
+        self.assertRegex(
+            res.solver_log,
+            r"\n(\s*J)?\s+0\s+0\s+0\s+[^\s]+\s+[^\s]+\s+25\s"
+            r"|\nObjective value\s*:\s*2.5",
         )
 
     @unittest.skipUnless(
@@ -242,7 +278,13 @@ class TestWarmStart(unittest.TestCase):
         m.x1 = 3
         m.x3 = 0
         res = opt.solve(m, warmstart_discrete_vars=True)
-        self.assertIn("MIP start solution is feasible", res.solver_log)
+        self.assertIn("user-supplied values of discrete variables", res.solver_log)
+        self.assertRegex(
+            res.solver_log,
+            r"MIP start solution is feasible"
+            r"|Assessing feasibility of MIP solution[^\n]*: feasible"
+            r"|J\s+0\s+0\s+0\s+[^\s]+\s+[^\s]+\s+26\s",
+        )
 
         # Second solve on the same persistent instance with x3 unset: the
         # start is infeasible if x3 keeps its value 0 from the first start,
@@ -250,7 +292,15 @@ class TestWarmStart(unittest.TestCase):
         m.x1 = 4
         m.x3 = None
         res = opt.solve(m, warmstart_discrete_vars=True)
-        self.assertIn("MIP start solution is feasible", res.solver_log)
+        self.assertIn(
+            "user-supplied values of 1 / 2 discrete variables", res.solver_log
+        )
+        self.assertRegex(
+            res.solver_log,
+            r"MIP start solution is feasible"
+            r"|Assessing feasibility of MIP solution[^\n]*: feasible"
+            r"|\n\s+0\s+0\s+0\s+[^\s]+\s+[^\s]+\s+26\s",
+        )
 
     def test_warm_start_warns_and_skips_for_highs_below_1_8(self):
         class HighsVersion17(Highs):
