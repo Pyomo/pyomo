@@ -7,6 +7,7 @@
 # software.  This software is distributed under the 3-clause BSD License.
 # ____________________________________________________________________________________
 
+import logging
 import pyomo.common.unittest as unittest
 import pyomo.environ as pyo
 
@@ -48,8 +49,8 @@ class TestBugs(unittest.TestCase):
     def test_mutable_linear_coefficient_updates(self):
         # Every change of a mutable coefficient on re-solve (0 -> 0,
         # 0 -> nonzero, nonzero -> 0, nonzero -> other nonzero, unchanged),
-        # without the HiGHS warning on a coefficient set to 0 that is not
-        # in the matrix
+        # without any warning or error, neither logged nor printed by HiGHS
+        # (e.g. on a coefficient set to 0 that is not in the matrix)
         m = pyo.ConcreteModel()
         m.x = pyo.Var([0, 1, 2], bounds=(0, 10))
         m.p = pyo.Param([0, 1, 2], mutable=True, initialize={0: 0, 1: 1, 2: 0})
@@ -66,9 +67,11 @@ class TestBugs(unittest.TestCase):
         ]:
             for i in m.p:
                 m.p[i].value = p[i]
-            with capture_output(capture_fd=True) as OUT:
-                opt.solve(m)
-            self.assertNotIn("changeCoeff", OUT.getvalue())
+            with LoggingIntercept(level=logging.WARNING) as LOG:
+                with capture_output(capture_fd=True) as OUT:
+                    opt.solve(m)
+            self.assertEqual(LOG.getvalue(), "")
+            self.assertNotRegex(OUT.getvalue(), "(?i)warning|error")
             self.assertAlmostEqual(pyo.value(m.obj), obj)
             for i in m.x:
                 self.assertAlmostEqual(m.x[i].value, x[i])
