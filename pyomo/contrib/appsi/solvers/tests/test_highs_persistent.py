@@ -7,6 +7,7 @@
 # software.  This software is distributed under the 3-clause BSD License.
 # ____________________________________________________________________________________
 
+import contextlib
 import logging
 import subprocess
 import sys
@@ -26,7 +27,28 @@ if not opt.available():
     raise unittest.SkipTest
 
 
-class TestBugs(unittest.TestCase):
+class NoWarningOrErrorTestCase(unittest.TestCase):
+    """Fail a test that logs a warning or an error, or whose output (also
+    what HiGHS prints) has a line starting with "WARNING:" or "ERROR:".
+
+    Messages a test captures itself (e.g. with LoggingIntercept) are not
+    checked.
+    """
+
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        log = stack.enter_context(LoggingIntercept(level=logging.WARNING))
+        out = stack.enter_context(capture_output(capture_fd=True))
+
+        def check():
+            stack.close()
+            self.assertEqual(log.getvalue(), "")
+            self.assertNotRegex(out.getvalue(), "(?m)^(WARNING|ERROR):")
+
+        self.addCleanup(check)
+
+
+class TestBugs(NoWarningOrErrorTestCase):
     def test_mutable_params_with_remove_cons(self):
         m = pyo.ConcreteModel()
         m.x = pyo.Var(bounds=(-10, 10))
@@ -54,8 +76,8 @@ class TestBugs(unittest.TestCase):
     def test_mutable_linear_coefficient_updates(self):
         # Every change of a mutable coefficient on re-solve (0 -> 0,
         # 0 -> nonzero, nonzero -> 0, nonzero -> other nonzero, unchanged),
-        # without any warning or error, neither logged nor printed by HiGHS
-        # (e.g. on a coefficient set to 0 that is not in the matrix)
+        # without the HiGHS warning on a coefficient set to 0 that is not
+        # in the matrix (checked by NoWarningOrErrorTestCase)
         m = pyo.ConcreteModel()
         m.x = pyo.Var([0, 1, 2], bounds=(0, 10))
         m.p = pyo.Param([0, 1, 2], mutable=True, initialize={0: 0, 1: 1, 2: 0})
@@ -72,11 +94,7 @@ class TestBugs(unittest.TestCase):
         ]:
             for i in m.p:
                 m.p[i].value = p[i]
-            with LoggingIntercept(level=logging.WARNING) as LOG:
-                with capture_output(capture_fd=True) as OUT:
-                    opt.solve(m)
-            self.assertEqual(LOG.getvalue(), "")
-            self.assertNotRegex(OUT.getvalue(), "(?i)warning|error")
+            opt.solve(m)
             self.assertAlmostEqual(pyo.value(m.obj), obj)
             for i in m.x:
                 self.assertAlmostEqual(m.x[i].value, x[i])
@@ -279,5 +297,7 @@ class TestBugs(unittest.TestCase):
         opt = Highs()
         opt.highs_options.update({"mip_max_nodes": 1})
         mod = instances.multi_knapsack()
-        res = opt.solve(mod)
+        with LoggingIntercept() as LOG:
+            res = opt.solve(mod)
         assert res.termination_condition == TerminationCondition.maxIterations
+        self.assertIn("Loading a feasible but suboptimal solution", LOG.getvalue())
