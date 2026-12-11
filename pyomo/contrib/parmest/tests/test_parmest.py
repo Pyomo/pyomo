@@ -2393,18 +2393,18 @@ class TestParmestBlockEF(unittest.TestCase):
     "Cannot test parmest: required dependencies are missing",
 )
 class TestCountTotalExperiments(unittest.TestCase):
-    def test_count_total_experiments_multi_output(self):
+    def test_count_experiment_residuals_multi_output(self):
         exp_list = [
             LinearThetaExperiment(1.0, 2.0, include_second_output=True),
             LinearThetaExperiment(2.0, 4.0, include_second_output=True),
         ]
 
-        total_points = parmest._count_total_experiments(exp_list)
+        total_points = parmest._count_experiment_residuals(exp_list)
 
         # Every measured output is a residual: 2 experiments x 2 outputs
         self.assertEqual(total_points, 4)
 
-    def test_count_total_experiments_tuple_index_multi_output(self):
+    def test_count_experiment_residuals_tuple_index_multi_output(self):
         exp_list = [
             IndexedOutputExperiment(
                 y_points=[(0.0, "A"), (1.0, "A")], z_points=[(0.0, "A"), (1.0, "A")]
@@ -2414,7 +2414,7 @@ class TestCountTotalExperiments(unittest.TestCase):
             ),
         ]
 
-        total_points = parmest._count_total_experiments(exp_list)
+        total_points = parmest._count_experiment_residuals(exp_list)
 
         # 2 experiments x 2 outputs x 2 data points
         self.assertEqual(total_points, 8)
@@ -2456,7 +2456,7 @@ class TestCountTotalExperiments(unittest.TestCase):
 
         self.assertAlmostEqual(cov.loc["theta", "theta"], var_expected, places=6)
 
-    def test_count_total_experiments_rejects_mismatched_output_lengths(self):
+    def test_count_experiment_residuals_rejects_mismatched_output_lengths(self):
         exp_list = [
             IndexedOutputExperiment(
                 y_points=[(0.0, "A"), (1.0, "A")], z_points=[(0.0, "A")]
@@ -2467,9 +2467,9 @@ class TestCountTotalExperiments(unittest.TestCase):
             AssertionError,
             "Experiment outputs must have the same number of indices or data points",
         ):
-            parmest._count_total_experiments(exp_list)
+            parmest._count_experiment_residuals(exp_list)
 
-    def test_count_total_experiments_rejects_mismatched_time_points(self):
+    def test_count_experiment_residuals_rejects_mismatched_time_points(self):
         exp_list = [
             IndexedOutputExperiment(
                 y_points=[(0.0, "A"), (1.0, "A")], z_points=[(0.0, "A"), (2.0, "A")]
@@ -2480,9 +2480,9 @@ class TestCountTotalExperiments(unittest.TestCase):
             AssertionError,
             "Experiment outputs must share the same indices or data points",
         ):
-            parmest._count_total_experiments(exp_list)
+            parmest._count_experiment_residuals(exp_list)
 
-    def test_count_total_experiments_rejects_time_not_in_first_index(self):
+    def test_count_experiment_residuals_rejects_time_not_in_first_index(self):
         exp_list = [
             IndexedOutputExperiment(
                 y_points=[(0.0, "A"), (1.0, "A")], z_points=[("A", 0.0), ("A", 1.0)]
@@ -2493,7 +2493,7 @@ class TestCountTotalExperiments(unittest.TestCase):
             AssertionError,
             "The first index of experiment outputs must be the data point",
         ):
-            parmest._count_total_experiments(exp_list)
+            parmest._count_experiment_residuals(exp_list)
 
 
 class HeterogeneousOutputExperiment(Experiment):
@@ -2563,7 +2563,7 @@ class TestHeterogeneousExperiments(unittest.TestCase):
         rss = np.sum((b - J * theta_hat) ** 2)
         var_expected = rss / (len(b) - 1) / (J @ J)
 
-        self.assertEqual(parmest._count_total_experiments(exp_list), 5)
+        self.assertEqual(parmest._count_experiment_residuals(exp_list), 5)
         self.assertAlmostEqual(theta["theta"], theta_hat, places=6)
         self.assertAlmostEqual(cov.loc["theta", "theta"], var_expected, places=6)
 

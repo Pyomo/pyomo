@@ -448,7 +448,7 @@ def validate_experiment_outputs(output_vars):
             ), "Experiment outputs must share the same indices or data points"
 
 
-def _count_total_experiments(experiment_list):
+def _count_experiment_residuals(experiment_list):
     """
     Counts the number of residuals (measured values) in the list of experiments
 
@@ -1085,7 +1085,7 @@ class Estimator:
         )
 
         if self.obj_function == ObjectiveType.SSE and all_unknown_errors:
-            self.number_exp = _count_total_experiments(self.exp_list)
+            self.number_exp = _count_experiment_residuals(self.exp_list)
 
         self.tee = tee
         self.diagnostic_mode = diagnostic_mode
