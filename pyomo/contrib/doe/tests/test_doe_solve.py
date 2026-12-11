@@ -19,6 +19,7 @@ from pyomo.common.dependencies import (
     scipy_available,
     matplotlib,
     matplotlib_available,
+    attempt_import,
 )
 
 # Set matplotlib backend for non-interactive use (for CI testing purposes)
@@ -43,8 +44,10 @@ if scipy_available:
     from pyomo.contrib.parmest.examples.rooney_biegler.rooney_biegler import (
         RooneyBieglerExperiment,
     )
+parameterized, parameterized_available = attempt_import('parameterized')
 from pyomo.contrib.doe.utils import rescale_FIM
 from pyomo.contrib.doe.examples.rooney_biegler_doe_example import run_rooney_biegler_doe
+from pyomo.contrib.parmest.utils.model_utils import get_meas_error_covariance_matrix_inv
 
 import pyomo.environ as pyo
 
@@ -70,16 +73,25 @@ def get_rooney_biegler_data():
     return data.iloc[0]
 
 
-def get_rooney_biegler_experiment():
+def get_rooney_biegler_experiment(param_is_indexed=False):
     """Get a fresh RooneyBieglerExperiment instance for testing.
 
     Creates a new experiment instance to ensure test isolation.
     Each test gets its own instance to avoid state sharing.
+
+    Parameters
+    ----------
+    param_is_indexed : Bool, optional
+        Specifies whether to define the parameters in the
+        Rooney-Biegler model as indexed or scalar variables
+        Default is False, which uses scalar parameter variables
     """
+
     return RooneyBieglerExperiment(
         data=get_rooney_biegler_data(),
         theta={'asymptote': 15, 'rate_constant': 0.5},
         measure_error=0.1,
+        param_is_indexed=param_is_indexed,
     )
 
 
@@ -111,9 +123,8 @@ def get_FIM_Q_L(doe_obj=None):
         for i in model.output_names
         for j in model.parameter_names
     ]
-    sigma_inv = [
-        1 / v**2 for k, v in model.scenario_blocks[0].measurement_error.items()
-    ]
+    sigma_inv = get_meas_error_covariance_matrix_inv(model.scenario_blocks[0])
+
     FIM_vals_np = np.array(FIM_vals).reshape((n_param, n_param))
 
     for i in range(n_param):
@@ -124,12 +135,7 @@ def get_FIM_Q_L(doe_obj=None):
     L_vals_np = np.array(L_vals).reshape((n_param, n_param))
     Q_vals_np = np.array(Q_vals).reshape((n_y, n_param))
 
-    sigma_inv_np = np.zeros((n_y, n_y))
-
-    for ind, v in enumerate(sigma_inv):
-        sigma_inv_np[ind, ind] = v
-
-    return FIM_vals_np, Q_vals_np, L_vals_np, sigma_inv_np
+    return FIM_vals_np, Q_vals_np, L_vals_np, sigma_inv
 
 
 def get_standard_args(experiment, fd_method, obj_used):
@@ -160,6 +166,10 @@ def get_standard_args(experiment, fd_method, obj_used):
 @unittest.skipIf(not ipopt_available, "The 'ipopt' command is not available")
 @unittest.skipIf(not numpy_available, "Numpy is not available")
 @unittest.skipIf(not scipy_available, "scipy is not available")
+@unittest.skipIf(not parameterized_available, "parameterized is not available")
+# we use parameterized_class to test DoE solve in cases where the parameters
+# are defined as scalar or indexed variables using the Rooney-Biegler model
+@parameterized.parameterized_class(("param_is_indexed",), [(False,), (True,)])
 class TestRooneyBieglerExampleSolving(unittest.TestCase):
     @unittest.skipIf(not pandas_available, "pandas is not available")
     def test_rooney_biegler_fd_central_solve(self):
@@ -167,7 +177,9 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "pseudo_trace"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
+        )
 
         DoE_args = get_standard_args(experiment, fd_method, obj_used)
 
@@ -199,6 +211,7 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
             data=data_point,
             theta={'asymptote': 15, 'rate_constant': 0.5},
             measure_error=0.1,
+            param_is_indexed=self.param_is_indexed,
         )
 
         DoE_args = get_standard_args(experiment, fd_method, obj_used)
@@ -229,7 +242,9 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "pseudo_trace"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
+        )
 
         DoE_args = get_standard_args(experiment, fd_method, obj_used)
 
@@ -253,9 +268,12 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "determinant"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
+        )
 
         DoE_args = get_standard_args(experiment, fd_method, obj_used)
+
         DoE_args["scale_nominal_param_value"] = (
             False  # Vanilla determinant solve needs this
         )
@@ -282,7 +300,9 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "determinant"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
+        )
 
         DoE_args = get_standard_args(experiment, fd_method, obj_used)
 
@@ -348,7 +368,9 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "pseudo_trace"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
+        )
 
         DoE_args = get_standard_args(experiment, fd_method, obj_used)
 
@@ -370,7 +392,9 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "pseudo_trace"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
+        )
 
         DoE_args = get_standard_args(experiment, fd_method, obj_used)
 
@@ -389,7 +413,9 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         fd_method = "forward"
         obj_used = "determinant"
 
-        experiment = get_rooney_biegler_experiment()
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
+        )
 
         DoE_args = get_standard_args(experiment, fd_method, obj_used)
 
@@ -411,7 +437,9 @@ class TestRooneyBieglerExampleSolving(unittest.TestCase):
         obj_used = "pseudo_trace"
 
         # Use RooneyBiegler for algorithm validation (faster)
-        experiment = get_rooney_biegler_experiment()
+        experiment = get_rooney_biegler_experiment(
+            param_is_indexed=self.param_is_indexed
+        )
 
         DoE_args = get_standard_args(experiment, fd_method, obj_used)
 
