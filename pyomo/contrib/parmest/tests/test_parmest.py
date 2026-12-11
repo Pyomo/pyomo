@@ -1047,11 +1047,11 @@ class TestReactorDesign(unittest.TestCase):
         self.assertAlmostEqual(thetavals["k2"], 5.0 / 3.0, places=4)
         self.assertAlmostEqual(thetavals["k3"], 1.0 / 6000.0, places=7)
 
-        objval_2, thetavals_2 = self.pest_full_error.theta_est()
+        obj_val2, theta_vals2 = self.pest_full_error.theta_est()
 
-        self.assertAlmostEqual(thetavals_2["k1"], 5.0 / 6.0, places=4)
-        self.assertAlmostEqual(thetavals_2["k2"], 5.0 / 3.0, places=4)
-        self.assertAlmostEqual(thetavals_2["k3"], 1.0 / 6000.0, places=7)
+        self.assertAlmostEqual(theta_vals2["k1"], 5.0 / 6.0, places=4)
+        self.assertAlmostEqual(theta_vals2["k2"], 5.0 / 3.0, places=4)
+        self.assertAlmostEqual(theta_vals2["k3"], 1.0 / 6000.0, places=7)
 
     def test_return_values(self):
         objval, thetavals, data_rec = self.pest.theta_est(
@@ -1060,13 +1060,12 @@ class TestReactorDesign(unittest.TestCase):
         self.assertAlmostEqual(data_rec["cc"].loc[18], 893.84924, places=3)
 
     def test_sse_unequal_measurement_variance_error(self):
-        objval_3, thetavals_3 = self.pest_sse_unequal_error.theta_est()
+        obj_val3, theta_vals3 = self.pest_sse_unequal_error.theta_est()
         with pytest.raises(
             RuntimeError,
             match=r"The 'SSE' objective can be used to compute the covariance matrix "
-            r"only when all measurements have equal variance. For measurements "
-            r"with unequal variances \(or standard deviations\), use the "
-            r"'SSE_weighted' objective.",
+            r"only when all measurements have equal variance \(or standard deviation\)\. "
+            r"For measurements with unequal variances, use the 'SSE_weighted' objective\.",
         ):
             cov = self.pest_sse_unequal_error.cov_est()
 
@@ -1370,6 +1369,38 @@ class TestReactorDesign_DAE(unittest.TestCase):
                     ((m.ca[t], m.k1), 0.1) for t in meas_time_points
                 )
 
+        class ReactorErrorCovarianceException3(ReactorDesignExperimentDAE):
+            def label_model(self):
+
+                m = self.model
+
+                if isinstance(self.data, pd.DataFrame):
+                    meas_time_points = self.data.index
+                else:
+                    meas_time_points = list(self.data["ca"].keys())
+
+                m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.experiment_outputs.update(
+                    (m.ca[t], self.data["ca"][t]) for t in meas_time_points
+                )
+                m.experiment_outputs.update(
+                    (m.cb[t], self.data["cb"][t]) for t in meas_time_points
+                )
+                m.experiment_outputs.update(
+                    (m.cc[t], self.data["cc"][t]) for t in meas_time_points
+                )
+
+                m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.unknown_parameters.update(
+                    (k, pyo.ComponentUID(k)) for k in [m.k1, m.k2]
+                )
+
+                m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+                m.measurement_error.update((m.ca[t], 0.01) for t in meas_time_points)
+                m.measurement_error.update((m.cb[t], 0.01) for t in meas_time_points)
+                m.measurement_error.update((m.cc[t], 0.01) for t in meas_time_points)
+                m.measurement_error.update(((m.ca[t],), 0.1) for t in meas_time_points)
+
         class ReactorIncompleteErrorException(ReactorDesignExperimentDAE):
             def label_model(self):
 
@@ -1408,6 +1439,9 @@ class TestReactorDesign_DAE(unittest.TestCase):
         self.exp_list_df_incorrect_err_cov2 = [
             ReactorErrorCovarianceException2(data_df)
         ]
+        self.exp_list_df_incorrect_err_cov3 = [
+            ReactorErrorCovarianceException3(data_df)
+        ]
         self.exp_list_df_incomplete_err = [ReactorIncompleteErrorException(data_df)]
 
     def test_unknown_parameters_exception(self):
@@ -1431,29 +1465,27 @@ class TestReactorDesign_DAE(unittest.TestCase):
         covariance is defined incorrectly
         """
         pest1 = parmest.Estimator(
-            self.exp_list_df_incorrect_err_cov1, obj_function="SSE"
+            self.exp_list_df_incorrect_err_cov1, obj_function="SSE_weighted"
         )
 
-        obj1, theta1 = pest1.theta_est()
         with pytest.raises(
             TypeError,
             match=r"Expected a tuple of two measured variables when specifying a "
             r"measurement-error covariance, e\.g\., "
             r"measurement_error\[\(y1, y2\)\] = covariance\.",
         ):
-            pest1.cov_est()
+            obj1, theta1 = pest1.theta_est()
 
         pest2 = parmest.Estimator(
-            self.exp_list_df_incorrect_err_cov2, obj_function="SSE"
+            self.exp_list_df_incorrect_err_cov2, obj_function="SSE_weighted"
         )
 
-        obj2, theta2 = pest2.theta_est()
         with pytest.raises(
             ValueError,
             match=r"Measurement-error covariance must be defined only between "
-            r"experiment output variables\.",
+            r"variables passed to the 'experiment_outputs' suffix\.",
         ):
-            pest2.cov_est()
+            obj2, theta2 = pest2.theta_est()
 
         pest3 = parmest.Estimator(self.exp_list_df_incomplete_err, obj_function="SSE")
 
@@ -1479,6 +1511,17 @@ class TestReactorDesign_DAE(unittest.TestCase):
             '"measurement_error".',
         ):
             obj4, theta4 = pest4.theta_est()
+
+        pest5 = parmest.Estimator(
+            self.exp_list_df_incorrect_err_cov3, obj_function="SSE_weighted"
+        )
+
+        with pytest.raises(
+            RuntimeError,
+            match="Measurement-error covariance must be defined between two "
+            "'experiment_outputs' variables.",
+        ):
+            obj5, theta5 = pest5.theta_est()
 
     def test_dataformats(self):
         obj1, theta1 = self.pest_df.theta_est()
