@@ -1035,6 +1035,10 @@ class TestReactorDesign(unittest.TestCase):
             solver_options=solver_options,
         )
 
+        self.pest_sse_unequal_error = parmest.Estimator(
+            exp_list_full_error, obj_function="SSE", solver_options=solver_options
+        )
+
     def test_theta_est(self):
         # used in data reconciliation
         objval, thetavals = self.pest.theta_est()
@@ -1043,17 +1047,28 @@ class TestReactorDesign(unittest.TestCase):
         self.assertAlmostEqual(thetavals["k2"], 5.0 / 3.0, places=4)
         self.assertAlmostEqual(thetavals["k3"], 1.0 / 6000.0, places=7)
 
-        objval2, thetavals2 = self.pest_full_error.theta_est()
+        objval_2, thetavals_2 = self.pest_full_error.theta_est()
 
-        self.assertAlmostEqual(thetavals2["k1"], 5.0 / 6.0, places=4)
-        self.assertAlmostEqual(thetavals2["k2"], 5.0 / 3.0, places=4)
-        self.assertAlmostEqual(thetavals2["k3"], 1.0 / 6000.0, places=7)
+        self.assertAlmostEqual(thetavals_2["k1"], 5.0 / 6.0, places=4)
+        self.assertAlmostEqual(thetavals_2["k2"], 5.0 / 3.0, places=4)
+        self.assertAlmostEqual(thetavals_2["k3"], 1.0 / 6000.0, places=7)
 
     def test_return_values(self):
         objval, thetavals, data_rec = self.pest.theta_est(
             return_values=["ca", "cb", "cc", "cd", "caf"]
         )
         self.assertAlmostEqual(data_rec["cc"].loc[18], 893.84924, places=3)
+
+    def test_sse_unequal_measurement_variance_error(self):
+        objval_3, thetavals_3 = self.pest_sse_unequal_error.theta_est()
+        with pytest.raises(
+            RuntimeError,
+            match=r"The 'SSE' objective can be used to compute the covariance matrix "
+            r"only when all measurements have equal variance. For measurements "
+            r"with unequal variances \(or standard deviations\), use the "
+            r"'SSE_weighted' objective.",
+        ):
+            cov = self.pest_sse_unequal_error.cov_est()
 
 
 @unittest.skipIf(

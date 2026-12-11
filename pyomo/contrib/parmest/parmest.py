@@ -1784,6 +1784,16 @@ class Estimator:
                             solver_options=self.solver_options,
                         )
                 elif all(item is not None for item in meas_error):
+                    if all(item == meas_error[0] for item in meas_error[1:]):
+                        pass
+                    else:
+                        raise RuntimeError(
+                            "The 'SSE' objective can be used to compute the covariance matrix "
+                            "only when all measurements have equal variance. For measurements "
+                            "with unequal variances (or standard deviations), use the "
+                            "'SSE_weighted' objective."
+                        )
+
                     if cov_method == CovarianceMethod.reduced_hessian:
                         # in the "reduced_hessian" method, the measurement error
                         # variance must be scaled by the probability constant that
