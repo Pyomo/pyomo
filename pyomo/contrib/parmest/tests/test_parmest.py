@@ -2558,22 +2558,19 @@ class TestEstimatorSolver(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Unknown solver: 'ef_ipopt'"):
             pest.cov_est(solver="ef_ipopt")
 
-    def test_newer_interface_solver_raises(self):
+    def test_contrib_solver_with_solver_options_raises(self):
+        # As for legacy solver objects, options for a pyomo.contrib.solver
+        # solver are set on the solver object, not with solver_options
         solver = ContribSolverFactory("ipopt")
         with self.assertRaisesRegex(
-            TypeError, "pyomo.contrib.solver are not supported"
+            ValueError, "solver_options can only be used with a solver name"
         ):
-            parmest.Estimator(self.exp_list, obj_function="SSE", solver=solver)
-
-        pest = parmest.Estimator(self.exp_list, obj_function="SSE")
-        with self.assertRaisesRegex(
-            TypeError, "pyomo.contrib.solver are not supported"
-        ):
-            pest.theta_est(solver=solver)
-        with self.assertRaisesRegex(
-            TypeError, "pyomo.contrib.solver are not supported"
-        ):
-            pest.cov_est(solver=solver)
+            parmest.Estimator(
+                self.exp_list,
+                obj_function="SSE",
+                solver_options={"max_iter": 50},
+                solver=solver,
+            )
 
     def test_theta_est_invalid_solver_raises(self):
         pest = parmest.Estimator(self.exp_list, obj_function="SSE")
@@ -3730,6 +3727,107 @@ class TestSquareInitialization_RooneyBiegler_Deprecated(unittest.TestCase):
         )  # 0.5311 from the paper
 
         self.pest.diagnostic_mode = False
+
+
+@unittest.skipIf(
+    not parmest.parmest_available,
+    "Cannot test parmest: required dependencies are missing",
+)
+@unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
+class TestContribSolver(unittest.TestCase):
+    """Solvers from pyomo.contrib.solver, which return the new Results
+    object, give the same results as the default solver (ipopt_v2, the same
+    Ipopt interface wrapped in the legacy pyomo.opt interface)"""
+
+    def setUp(self):
+        from pyomo.contrib.parmest.examples.rooney_biegler.rooney_biegler import (
+            RooneyBieglerExperiment,
+        )
+
+        data = pd.DataFrame(
+            data=[[1, 8.3], [2, 10.3], [3, 19.0], [4, 16.0], [5, 15.6], [7, 19.8]],
+            columns=["hour", "y"],
+        )
+        self.exp_list = [
+            RooneyBieglerExperiment(data.loc[i, :]) for i in range(data.shape[0])
+        ]
+        self.theta_values = pd.DataFrame(
+            [[19.0, 0.5], [19.5, 0.55], [20.0, 0.6]],
+            columns=["asymptote", "rate_constant"],
+        )
+
+    def _compare(self, method, solver_default, solver_contrib):
+        pest_default = parmest.Estimator(
+            self.exp_list, obj_function="SSE", solver=solver_default
+        )
+        obj_default, theta_default = pest_default.theta_est()
+        cov_default = pest_default.cov_est(method=method)
+        obj_at_theta_default = pest_default.objective_at_theta(self.theta_values)
+
+        pest = parmest.Estimator(
+            self.exp_list, obj_function="SSE", solver=solver_contrib
+        )
+        obj, theta = pest.theta_est()
+        cov = pest.cov_est(method=method)
+        obj_at_theta = pest.objective_at_theta(self.theta_values)
+
+        self.assertAlmostEqual(obj, obj_default, places=6)
+        for name in theta_default:
+            self.assertAlmostEqual(theta[name], theta_default[name], places=6)
+        self.assertTrue(np.allclose(cov.values, cov_default.values))
+        self.assertTrue(np.allclose(obj_at_theta.values, obj_at_theta_default.values))
+
+    def test_contrib_ipopt_matches_default(self):
+        self._compare("finite_difference", None, ContribSolverFactory("ipopt"))
+
+    @unittest.skipIf(not pynumero_ASL_available, "pynumero_ASL is not available")
+    def test_contrib_ipopt_matches_default_reduced_hessian(self):
+        self._compare("reduced_hessian", None, ContribSolverFactory("ipopt"))
+
+    @unittest.skipIf(not pynumero_ASL_available, "pynumero_ASL is not available")
+    def test_contrib_ipopt_options_reach_reduced_hessian(self):
+        # The reduced hessian is computed with its own ipopt, which gets the
+        # options of a pyomo.contrib.solver Ipopt solver
+        solver = ContribSolverFactory("ipopt")
+        solver.config.solver_options["print_user_options"] = "yes"
+        pest = parmest.Estimator(
+            self.exp_list, obj_function="SSE", tee=True, solver=solver
+        )
+        pest.theta_est()
+        with capture_output() as output:
+            pest.cov_est(method="reduced_hessian")
+        self.assertIn("print_user_options", output.getvalue())
+
+    def test_contrib_solver_for_one_call(self):
+        # A pyomo.contrib.solver solver given to theta_est is used for that
+        # call only; a non-optimal result raises as for legacy solvers
+        pest = parmest.Estimator(self.exp_list, obj_function="SSE")
+        solver = ContribSolverFactory("ipopt")
+        solver.config.solver_options["max_iter"] = 0
+        with self.assertRaisesRegex(
+            RuntimeError, "Solver failed to return an optimal solution"
+        ):
+            pest.theta_est(solver=solver)
+        obj, theta = pest.theta_est()
+        self.assertEqual(dict(solver.config.solver_options), {"max_iter": 0})
+
+    def test_contrib_solver_iteration_limit_matches_default(self):
+        # At an iteration limit, objective_at_theta drops the same rows for
+        # the default solver (ipopt_v2) and the pyomo.contrib.solver Ipopt,
+        # which share one Ipopt interface
+        solver_default = pyo.SolverFactory("ipopt_v2")
+        solver_default.options["max_iter"] = 0
+        solver_contrib = ContribSolverFactory("ipopt")
+        solver_contrib.config.solver_options["max_iter"] = 0
+
+        obj_at_theta = [
+            parmest.Estimator(
+                self.exp_list, obj_function="SSE", solver=solver
+            ).objective_at_theta(self.theta_values)
+            for solver in (solver_default, solver_contrib)
+        ]
+        self.assertEqual(obj_at_theta[0].shape, obj_at_theta[1].shape)
+        self.assertTrue(np.allclose(obj_at_theta[0].values, obj_at_theta[1].values))
 
 
 if __name__ == "__main__":

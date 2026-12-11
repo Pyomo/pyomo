@@ -68,7 +68,11 @@ from pyomo.contrib.sensitivity_toolbox.sens import get_dsdp
 from pyomo.opt.base.solvers import UnknownSolver
 from pyomo.solvers.plugins.solvers.IPOPT import IPOPT
 from pyomo.contrib.solver.common.base import LegacySolverWrapper, SolverBase
-from pyomo.contrib.solver.solvers.ipopt import LegacyIpoptSolver
+from pyomo.contrib.solver.common.results import (
+    SolutionStatus as ContribSolutionStatus,
+    legacy_termination_condition_map,
+)
+from pyomo.contrib.solver.solvers.ipopt import Ipopt as ContribIpopt
 
 import pyomo.contrib.parmest.utils as utils
 import pyomo.contrib.parmest.graphics as graphics
@@ -387,7 +391,7 @@ def _get_solver(solver, solver_options=None):
 
     Parameters
     ----------
-    solver : str, OptSolver, or LegacySolverWrapper
+    solver : str, OptSolver, LegacySolverWrapper, or SolverBase
         Solver name, e.g., 'ipopt_v2', or a solver returned by
         ``SolverFactory`` (``pyomo.opt``), e.g., ``SolverFactory('ipopt_v2')``
     solver_options : dict, optional
@@ -396,7 +400,7 @@ def _get_solver(solver, solver_options=None):
 
     Returns
     -------
-    solver : OptSolver or LegacySolverWrapper
+    solver : OptSolver, LegacySolverWrapper, or SolverBase
         The solver built from the name, or the given solver object
     """
     # A solver name: build the solver and set solver_options on it
@@ -406,24 +410,88 @@ def _get_solver(solver, solver_options=None):
         if isinstance(solver, UnknownSolver):
             raise RuntimeError(f"Unknown solver: '{solver_name}'")
         if solver_options is not None:
+            options = _solver_options(solver)
             for key in solver_options:
-                solver.options[key] = solver_options[key]
+                options[key] = solver_options[key]
         return solver
 
     # A solver object: check it and use it as given
     if not hasattr(solver, "solve"):
         raise TypeError("Expected a solver name, e.g., 'ipopt', or a solver object")
-    if isinstance(solver, SolverBase) and not isinstance(solver, LegacySolverWrapper):
-        raise TypeError(
-            "Solvers from pyomo.contrib.solver are not supported yet. Use "
-            "SolverFactory from pyomo.opt, e.g., SolverFactory('ipopt_v2')."
-        )
     if solver_options is not None:
         raise ValueError(
             "solver_options can only be used with a solver name. Set the "
             "options on the solver object instead."
         )
     return solver
+
+
+def _is_contrib_solver(solver):
+    """
+    Return True for a solver from ``pyomo.contrib.solver`` that returns the
+    new ``Results`` object, i.e., one that is not wrapped in the legacy
+    (``pyomo.opt``) interface, e.g., ``SolverFactory('ipopt_v2')``
+    """
+    return isinstance(solver, SolverBase) and not isinstance(
+        solver, LegacySolverWrapper
+    )
+
+
+def _solver_options(solver):
+    """Return the options of a legacy or ``pyomo.contrib.solver`` solver"""
+    if _is_contrib_solver(solver):
+        return solver.config.solver_options
+    return solver.options
+
+
+def _solve(solver, model, tee=False, load_solutions=True):
+    """
+    Solve a model with a legacy (``pyomo.opt``) or ``pyomo.contrib.solver``
+    solver and return the solver's results object
+
+    Solvers from ``pyomo.contrib.solver`` raise an exception for a
+    non-optimal result by default; here, as for legacy solvers, the caller
+    checks the result instead. A solution is loaded only if the solver
+    returned a feasible or optimal one.
+    """
+    if not _is_contrib_solver(solver):
+        return solver.solve(model, tee=tee, load_solutions=load_solutions)
+    results = solver.solve(
+        model, tee=tee, load_solutions=False, raise_exception_on_nonoptimal_result=False
+    )
+    if load_solutions and _has_solution(results):
+        results.solution_loader.load_solution()
+    return results
+
+
+def _has_solution(results):
+    """Return True if a results object holds a solution that can be loaded"""
+    if hasattr(results, "solution_status"):
+        return results.solution_status in (
+            ContribSolutionStatus.feasible,
+            ContribSolutionStatus.optimal,
+        )
+    return len(results.solution) > 0
+
+
+def _termination_condition(results):
+    """
+    Return the legacy (``pyomo.opt``) ``TerminationCondition`` of a legacy
+    or ``pyomo.contrib.solver`` results object
+    """
+    if hasattr(results, "solution_status"):
+        return legacy_termination_condition_map.get(
+            results.termination_condition, pyo.TerminationCondition.unknown
+        )
+    return results.solver.termination_condition
+
+
+def _load_solution(model, results):
+    """Load the solution in a legacy or ``pyomo.contrib.solver`` results object"""
+    if hasattr(results, "solution_status"):
+        results.solution_loader.load_solution()
+    else:
+        model.solutions.load_from(results)
 
 
 def _format_outputs_index_as_tuple(index):
@@ -605,7 +673,7 @@ def _compute_jacobian(experiment, theta_vals, step, solver, tee, solver_options)
     step : float
         Float used for relative perturbation of the parameters,
         e.g., step=0.02 is a 2% perturbation
-    solver : str, OptSolver, or LegacySolverWrapper
+    solver : str, OptSolver, LegacySolverWrapper, or SolverBase
         Solver name, e.g., 'ipopt_v2', or a solver returned by
         ``SolverFactory`` (``pyomo.opt``), e.g., ``SolverFactory('ipopt_v2')``.
         ``solver_options`` are set on a solver given by name; a solver object
@@ -631,7 +699,7 @@ def _compute_jacobian(experiment, theta_vals, step, solver, tee, solver_options)
     if isinstance(solver, str):
         solver = _get_solver(solver, solver_options)
 
-    results = solver.solve(model, tee=tee)
+    results = _solve(solver, model, tee=tee)
     assert_optimal_termination(results)
 
     # get the estimated parameter values
@@ -655,7 +723,7 @@ def _compute_jacobian(experiment, theta_vals, step, solver, tee, solver_options)
         param.fix(orig_value + relative_perturbation)
 
         # solve the model
-        results = solver.solve(model, tee=tee)
+        results = _solve(solver, model, tee=tee)
         assert_optimal_termination(results)
 
         # forward perturbation measured variables
@@ -665,7 +733,7 @@ def _compute_jacobian(experiment, theta_vals, step, solver, tee, solver_options)
         param.fix(orig_value - relative_perturbation)
 
         # re-solve the model
-        results = solver.solve(model, tee=tee)
+        results = _solve(solver, model, tee=tee)
         assert_optimal_termination(results)
 
         # backward perturbation measured variables
@@ -718,7 +786,7 @@ def compute_covariance_matrix(
     step : float
         Float used for relative perturbation of the parameters,
         e.g., step=0.02 is a 2% perturbation
-    solver : str, OptSolver, or LegacySolverWrapper
+    solver : str, OptSolver, LegacySolverWrapper, or SolverBase
         Solver name, e.g., 'ipopt_v2', or a solver returned by
         ``SolverFactory`` (``pyomo.opt``), e.g., ``SolverFactory('ipopt_v2')``.
         ``solver_options`` are set on a solver given by name; a solver object
@@ -834,7 +902,7 @@ def _finite_difference_FIM(
     step : float
         Float used for relative perturbation of the parameters,
         e.g., step=0.02 is a 2% perturbation
-    solver : str, OptSolver, or LegacySolverWrapper
+    solver : str, OptSolver, LegacySolverWrapper, or SolverBase
         Solver name, e.g., 'ipopt_v2', or a solver returned by
         ``SolverFactory`` (``pyomo.opt``), e.g., ``SolverFactory('ipopt_v2')``.
         ``solver_options`` are set on a solver given by name; a solver object
@@ -924,7 +992,7 @@ def _kaug_FIM(
         Built-in objective function selected by the user, e.g., `SSE`
     theta_vals : dict
         Dictionary containing the estimates of the unknown parameters
-    solver : str, OptSolver, or LegacySolverWrapper
+    solver : str, OptSolver, LegacySolverWrapper, or SolverBase
         Solver name, e.g., 'ipopt_v2', or a solver returned by
         ``SolverFactory`` (``pyomo.opt``), e.g., ``SolverFactory('ipopt_v2')``.
         ``solver_options`` are set on a solver given by name; a solver object
@@ -959,7 +1027,7 @@ def _kaug_FIM(
 
     if isinstance(solver, str):
         solver = _get_solver(solver, solver_options)
-    results = solver.solve(model, tee=tee)
+    results = _solve(solver, model, tee=tee)
     assert_optimal_termination(results)
 
     # Probe the solved model for dsdp results (sensitivities s.t. parameters)
@@ -1102,16 +1170,18 @@ class Estimator:
     regularization_weight: float, optional
         Weighting factor for the regularization term. Used with
         ``regularization="L2"``. Default is 1.0.
-    solver: str, OptSolver, or LegacySolverWrapper, optional
+    solver: str, OptSolver, LegacySolverWrapper, or SolverBase, optional
         Solver name, e.g., 'ipopt_v2', or a solver returned by
         ``SolverFactory`` (``pyomo.opt``), e.g., ``SolverFactory('ipopt_v2')``
         with its options set. ``solver_options`` are set on a solver given
         by name; a solver object is used as given. Default is None, which
-        uses ``SolverFactory('ipopt_v2')`` with default settings. The solver
-        is used for every solve, e.g., in ``theta_est``,
-        ``objective_at_theta``, bootstrap and the covariance calculation;
-        ``theta_est`` and ``cov_est`` can be given a different solver for one
-        call.
+        uses ``SolverFactory('ipopt_v2')`` with default settings. Solvers
+        from ``pyomo.contrib.solver``, e.g.,
+        ``pyomo.contrib.solver.common.factory.SolverFactory('ipopt')``, are
+        also accepted. The solver is used for every solve, e.g., in
+        ``theta_est``, ``objective_at_theta``, bootstrap and the covariance
+        calculation; ``theta_est`` and ``cov_est`` can be given a different
+        solver for one call.
     """
 
     # The singledispatchmethod decorator is used here as a deprecation
@@ -1585,7 +1655,7 @@ class Estimator:
         theta_vals : dict, optional
             Dictionary of theta values to set in the model. If None, use default values from experiment class.
             Default is None.
-        solver : str, OptSolver, or LegacySolverWrapper, optional
+        solver : str, OptSolver, LegacySolverWrapper, or SolverBase, optional
             Solver for this call only: a solver name, e.g., 'ipopt_v2', or a
             solver returned by ``SolverFactory`` (``pyomo.opt``), e.g.,
             ``SolverFactory('ipopt_v2')``. ``solver_options`` are set on a
@@ -1650,11 +1720,11 @@ class Estimator:
 
         # Solve model without loading solution values until the termination
         # condition has been checked.
-        solve_result = sol.solve(model, tee=self.tee, load_solutions=False)
-        termination_condition = solve_result.solver.termination_condition
+        solve_result = _solve(sol, model, tee=self.tee, load_solutions=False)
+        termination_condition = _termination_condition(solve_result)
 
         if fix_theta and (
-            len(solve_result.solution) == 0
+            not _has_solution(solve_result)
             or termination_condition == pyo.TerminationCondition.infeasible
         ):
             theta_estimates = {
@@ -1667,7 +1737,7 @@ class Estimator:
         if not fix_theta:
             assert_optimal_termination(solve_result)
 
-        model.solutions.load_from(solve_result)
+        _load_solution(model, solve_result)
 
         # Extract objective value
         obj_value = pyo.value(model.Obj)
@@ -1728,7 +1798,7 @@ class Estimator:
         method : str
             Covariance calculation method specified by the user,
             e.g., 'finite_difference'
-        solver : OptSolver or LegacySolverWrapper
+        solver : OptSolver, LegacySolverWrapper, or SolverBase
             Solver returned by ``SolverFactory`` (``pyomo.opt``), e.g.,
             ``SolverFactory('ipopt_v2')``, used for the re-solve and the
             covariance calculation. ``cov_est`` turns a solver name into a
@@ -1761,10 +1831,9 @@ class Estimator:
             # The reduced hessian is computed with its own ipopt solver. If the
             # solver is ipopt, its options are passed on; otherwise, a warning
             # is logged and solver_options are used.
-            if isinstance(solver, (IPOPT, LegacyIpoptSolver)):
-                reduced_hessian_options = {
-                    key: solver.options[key] for key in solver.options
-                }
+            if isinstance(solver, (IPOPT, ContribIpopt)):
+                options = _solver_options(solver)
+                reduced_hessian_options = {key: options[key] for key in options}
             else:
                 logger.warning(
                     f"The 'reduced_hessian' method solves with ipopt, not with "
@@ -1798,7 +1867,7 @@ class Estimator:
                         param.fix(self.estimated_theta[param.name])
 
                 # re-solve the model with the estimated parameters
-                results = solver.solve(model, tee=self.tee)
+                results = _solve(solver, model, tee=self.tee)
                 assert_optimal_termination(results)
 
                 # choose and evaluate the sum of squared errors expression
@@ -2046,7 +2115,7 @@ class Estimator:
 
         Parameters
         ----------
-        solver: str, OptSolver, or LegacySolverWrapper, optional
+        solver: str, OptSolver, LegacySolverWrapper, or SolverBase, optional
             Solver for this call only: a solver name, e.g., 'ipopt_v2', or a
             solver returned by ``SolverFactory`` (``pyomo.opt``), e.g.,
             ``SolverFactory('ipopt_v2')``. ``solver_options`` are set on a
@@ -2128,7 +2197,7 @@ class Estimator:
             Covariance calculation method. Options - 'finite_difference',
             'reduced_hessian', and 'automatic_differentiation_kaug'.
             Default is 'finite_difference'
-        solver : str, OptSolver, or LegacySolverWrapper, optional
+        solver : str, OptSolver, LegacySolverWrapper, or SolverBase, optional
             Solver for this call only: a solver name, e.g., 'ipopt_v2', or a
             solver returned by ``SolverFactory`` (``pyomo.opt``), e.g.,
             ``SolverFactory('ipopt_v2')``. ``solver_options`` are set on a
