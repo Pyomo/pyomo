@@ -540,159 +540,6 @@ class RegularizationType(Enum):
     L2 = "L2"
 
 
-def _count_residuals(experiment_list):
-    """Count the scalar observations appearing in the built-in SSE."""
-    return sum(
-        len(_get_labeled_model(exp).experiment_outputs) for exp in experiment_list
-    )
-
-
-def _likelihood_ratio_region(
-    obj_at_theta,
-    obj_value,
-    alphas,
-    return_thresholds,
-    p,
-    num_experiments,
-    *,
-    num_residuals=None,
-    known_variance=False,
-):
-    """Classify candidates using thresholds in the input objective's units."""
-    assert isinstance(obj_at_theta, pd.DataFrame)
-    assert isinstance(obj_value, (int, float))
-    assert isinstance(alphas, list)
-    assert isinstance(return_thresholds, bool)
-
-    if p < 1:
-        raise ValueError(
-            "A likelihood-ratio region requires at least one fitted parameter."
-        )
-    if not all(0 <= a <= 1 for a in alphas):
-        raise ValueError("Confidence levels must be between 0 and 1.")
-
-    if not np.isfinite(obj_value) or obj_value < 0:
-        raise ValueError("The fitted objective must be finite and nonnegative.")
-    if not known_variance:
-        n = num_experiments if num_residuals is None else num_residuals
-        if n <= p or obj_value == 0:
-            raise ValueError(
-                "An unknown-variance likelihood-ratio region requires a positive "
-                "fitted objective and more observations than fitted parameters."
-            )
-
-    result = obj_at_theta.copy()
-    thresholds = {}
-    for a in alphas:
-        critical_value = scipy.stats.chi2.ppf(a, p)
-        if known_variance:
-            threshold = obj_value + critical_value / (2 * num_experiments)
-        elif num_residuals is not None:
-            threshold = obj_value * np.exp(critical_value / num_residuals)
-        else:
-            threshold = obj_value * (1 + critical_value / (num_experiments - p))
-        thresholds[a] = threshold
-        result[a] = np.isfinite(result['obj']) & (result['obj'] <= threshold)
-
-    if return_thresholds:
-        return result, pd.Series(thresholds)
-    return result
-
-
-def _leave_n_out_bootstrap(
-    estimator,
-    num_experiments,
-    lNo,
-    lNo_samples,
-    bootstrap_samples,
-    distribution,
-    alphas,
-    seed,
-):
-    """Fit held-out experiments and bootstrap their complementary training sets."""
-    if not 0 < lNo < num_experiments:
-        raise ValueError("Leave-N-out requires nonempty test and training sets.")
-    if bootstrap_samples < 1 or (lNo_samples is not None and lNo_samples < 1):
-        raise ValueError("The number of samples must be positive.")
-    if num_experiments - lNo <= len(estimator._return_theta_names()):
-        raise ValueError(
-            "The training set must contain more experiments than fitted "
-            "parameters for the existing bootstrap sampling rule."
-        )
-
-    mpi = utils.MPIInterface()
-    if mpi.have_mpi and mpi.size > 1 and seed is None:
-        seed = mpi.comm.bcast(
-            np.random.randint(2**31) if mpi.rank == 0 else None, root=0
-        )
-    rng = np.random if seed is None else np.random.RandomState(seed)
-    population = range(num_experiments)
-    if lNo_samples is None:
-        splits = (np.asarray(sample) for sample in combinations(population, lNo))
-    else:
-        splits = [
-            sorted(rng.choice(population, lNo, replace=False).tolist())
-            for _ in range(lNo_samples)
-        ]
-
-    # A diagnostic on subsets must not replace the full-data solution.
-    fit_attributes = (
-        'ef_instance',
-        'obj_value',
-        'estimated_theta',
-        'obj_probability_constant',
-        'parmest_model',
-    )
-    saved_fit = {
-        name: vars(estimator)[name]
-        for name in fit_attributes
-        if name in vars(estimator)
-    }
-
-    results = []
-    try:
-        for held_out in splits:
-            theta = _fit_leave_n_out_samples(estimator, [held_out], mpi)
-            remaining = sorted(set(population).difference(held_out))
-            samples = estimator._get_sample_list(
-                len(remaining), bootstrap_samples, population=remaining, rng=rng
-            )
-            fits = _fit_leave_n_out_samples(
-                estimator, [sample for _, sample in samples], mpi
-            )
-            training, test = estimator.confidence_region_test(
-                fits, distribution=distribution, alphas=alphas, test_theta_values=theta
-            )
-            results.append((held_out, test, training))
-    finally:
-        for name in fit_attributes:
-            vars(estimator).pop(name, None)
-        vars(estimator).update(saved_fit)
-    return results
-
-
-def _fit_leave_n_out_samples(estimator, samples, mpi):
-    """Fit the selected experiments and gather outcomes in sample order."""
-    task_mgr = utils.ParallelTaskManager(len(samples), mpi)
-    fits = []
-    for sample in task_mgr.global_to_local_data(samples):
-        indices = [int(i) for i in sample]
-        try:
-            _, theta = estimator._Q_opt(bootlist=indices)
-        except Exception as error:
-            if not mpi.have_mpi or mpi.size == 1:
-                raise
-            # All ranks must reach the collective, even if one fit fails.
-            fits.append((None, f"Sample {indices}: {type(error).__name__}: {error}"))
-        else:
-            fits.append((theta, None))
-    fits = task_mgr.allgather_global_data(fits)
-    for _, error in fits:
-        if error is not None:
-            raise RuntimeError(error)
-    return pd.DataFrame([theta for theta, _ in fits])
-
-
 # Compute the Jacobian matrix of measured variables with respect to the parameters
 def _compute_jacobian(experiment, theta_vals, step, solver, tee, solver_options):
     """
@@ -1156,6 +1003,159 @@ def _expand_prior_FIM(experiment, prior_FIM):
     )
 
     return expanded_prior_FIM
+
+
+def _count_residuals(experiment_list):
+    """Count the scalar observations appearing in the built-in SSE."""
+    return sum(
+        len(_get_labeled_model(exp).experiment_outputs) for exp in experiment_list
+    )
+
+
+def _likelihood_ratio_region(
+    obj_at_theta,
+    obj_value,
+    alphas,
+    return_thresholds,
+    p,
+    num_experiments,
+    *,
+    num_residuals=None,
+    known_variance=False,
+):
+    """Classify candidates using thresholds in the input objective's units."""
+    assert isinstance(obj_at_theta, pd.DataFrame)
+    assert isinstance(obj_value, (int, float))
+    assert isinstance(alphas, list)
+    assert isinstance(return_thresholds, bool)
+
+    if p < 1:
+        raise ValueError(
+            "A likelihood-ratio region requires at least one fitted parameter."
+        )
+    if not all(0 <= a <= 1 for a in alphas):
+        raise ValueError("Confidence levels must be between 0 and 1.")
+
+    if not np.isfinite(obj_value) or obj_value < 0:
+        raise ValueError("The fitted objective must be finite and nonnegative.")
+    if not known_variance:
+        n = num_experiments if num_residuals is None else num_residuals
+        if n <= p or obj_value == 0:
+            raise ValueError(
+                "An unknown-variance likelihood-ratio region requires a positive "
+                "fitted objective and more observations than fitted parameters."
+            )
+
+    result = obj_at_theta.copy()
+    thresholds = {}
+    for a in alphas:
+        critical_value = scipy.stats.chi2.ppf(a, p)
+        if known_variance:
+            threshold = obj_value + critical_value / (2 * num_experiments)
+        elif num_residuals is not None:
+            threshold = obj_value * np.exp(critical_value / num_residuals)
+        else:
+            threshold = obj_value * (1 + critical_value / (num_experiments - p))
+        thresholds[a] = threshold
+        result[a] = np.isfinite(result['obj']) & (result['obj'] <= threshold)
+
+    if return_thresholds:
+        return result, pd.Series(thresholds)
+    return result
+
+
+def _leave_n_out_bootstrap(
+    estimator,
+    num_experiments,
+    lNo,
+    lNo_samples,
+    bootstrap_samples,
+    distribution,
+    alphas,
+    seed,
+):
+    """Fit held-out experiments and bootstrap their complementary training sets."""
+    if not 0 < lNo < num_experiments:
+        raise ValueError("Leave-N-out requires nonempty test and training sets.")
+    if bootstrap_samples < 1 or (lNo_samples is not None and lNo_samples < 1):
+        raise ValueError("The number of samples must be positive.")
+    if num_experiments - lNo <= len(estimator._return_theta_names()):
+        raise ValueError(
+            "The training set must contain more experiments than fitted "
+            "parameters for the existing bootstrap sampling rule."
+        )
+
+    mpi = utils.MPIInterface()
+    if mpi.have_mpi and mpi.size > 1 and seed is None:
+        seed = mpi.comm.bcast(
+            np.random.randint(2**31) if mpi.rank == 0 else None, root=0
+        )
+    rng = np.random if seed is None else np.random.RandomState(seed)
+    population = range(num_experiments)
+    if lNo_samples is None:
+        splits = (np.asarray(sample) for sample in combinations(population, lNo))
+    else:
+        splits = [
+            sorted(rng.choice(population, lNo, replace=False).tolist())
+            for _ in range(lNo_samples)
+        ]
+
+    # A diagnostic on subsets must not replace the full-data solution.
+    fit_attributes = (
+        'ef_instance',
+        'obj_value',
+        'estimated_theta',
+        'obj_probability_constant',
+        'parmest_model',
+    )
+    saved_fit = {
+        name: vars(estimator)[name]
+        for name in fit_attributes
+        if name in vars(estimator)
+    }
+
+    results = []
+    try:
+        for held_out in splits:
+            theta = _fit_leave_n_out_samples(estimator, [held_out], mpi)
+            remaining = sorted(set(population).difference(held_out))
+            samples = estimator._get_sample_list(
+                len(remaining), bootstrap_samples, population=remaining, rng=rng
+            )
+            fits = _fit_leave_n_out_samples(
+                estimator, [sample for _, sample in samples], mpi
+            )
+            training, test = estimator.confidence_region_test(
+                fits, distribution=distribution, alphas=alphas, test_theta_values=theta
+            )
+            results.append((held_out, test, training))
+    finally:
+        for name in fit_attributes:
+            vars(estimator).pop(name, None)
+        vars(estimator).update(saved_fit)
+    return results
+
+
+def _fit_leave_n_out_samples(estimator, samples, mpi):
+    """Fit the selected experiments and gather outcomes in sample order."""
+    task_mgr = utils.ParallelTaskManager(len(samples), mpi)
+    fits = []
+    for sample in task_mgr.global_to_local_data(samples):
+        indices = [int(i) for i in sample]
+        try:
+            _, theta = estimator._Q_opt(bootlist=indices)
+        except Exception as error:
+            if not mpi.have_mpi or mpi.size == 1:
+                raise
+            # All ranks must reach the collective, even if one fit fails.
+            fits.append((None, f"Sample {indices}: {type(error).__name__}: {error}"))
+        else:
+            fits.append((theta, None))
+    fits = task_mgr.allgather_global_data(fits)
+    for _, error in fits:
+        if error is not None:
+            raise RuntimeError(error)
+    return pd.DataFrame([theta for theta, _ in fits])
 
 
 class Estimator:
