@@ -2270,7 +2270,7 @@ class TestParmestBlockEF(unittest.TestCase):
 
         self.assertEqual(len(results), 3)
         for i, (sample, test, training) in enumerate(results):
-            self.assertEqual(list(sample), [i])
+            self.assertEqual(sample, [i])
             self.assertAlmostEqual(test['theta'].iloc[0], observations[i])
             expected = (sum(observations) - observations[i]) / 2
             np.testing.assert_allclose(training['theta'], [expected] * 12, atol=1e-6)

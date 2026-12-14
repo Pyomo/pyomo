@@ -1093,7 +1093,7 @@ def _leave_n_out_bootstrap(
     rng = np.random if seed is None else np.random.RandomState(seed)
     population = range(num_experiments)
     if lNo_samples is None:
-        splits = (np.asarray(sample) for sample in combinations(population, lNo))
+        splits = (list(sample) for sample in combinations(population, lNo))
     else:
         splits = [
             sorted(rng.choice(population, lNo, replace=False).tolist())
