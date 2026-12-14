@@ -2301,6 +2301,23 @@ class TestParmestBlockEF(unittest.TestCase):
                 self.assertEqual(pest.estimated_theta, theta)
                 pd.testing.assert_frame_equal(pest.cov_est(), cov)
 
+    @unittest.skipUnless(ipopt_available, "Test requires ipopt")
+    def test_sampled_leave_n_out_splits_are_distinct(self):
+        # Four experiments have six pairs; sampling all six must give each
+        # pair once, and asking for more raises.
+        pest = _build_estimator([(0.0, y) for y in [1.0, 3.0, 9.0, 4.0]])
+        all_pairs = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]
+
+        results = pest.leaveNout_bootstrap_test(2, 6, 2, 'Rect', [0.95], seed=0)
+        self.assertEqual(sorted(sample for sample, _, _ in results), all_pairs)
+        with self.assertRaisesRegex(ValueError, 'exceeds the 6 possible'):
+            pest.leaveNout_bootstrap_test(2, 7, 2, 'Rect', [0.95], seed=0)
+
+        lNo_theta = pest.theta_est_leaveNout(2, 6, seed=0, return_samples=True)
+        self.assertEqual(sorted(lNo.tolist() for lNo in lNo_theta['lNo']), all_pairs)
+        with self.assertRaisesRegex(ValueError, 'only 6 distinct'):
+            pest.theta_est_leaveNout(2, 7, seed=0)
+
     def test_bootstrap_sample_list_small_training_set(self):
         # With one theta, a sample of two training experiments is redrawn
         # until it contains both, which takes more than two draws for some

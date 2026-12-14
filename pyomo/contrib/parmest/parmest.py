@@ -46,6 +46,7 @@ from collections.abc import Callable
 from itertools import combinations
 from functools import singledispatchmethod
 from collections import defaultdict
+import math
 
 from pyomo.common.dependencies import (
     attempt_import,
@@ -1146,10 +1147,18 @@ def _leave_n_out_bootstrap(
     if lNo_samples is None:
         splits = (list(sample) for sample in combinations(population, lNo))
     else:
-        splits = [
-            sorted(rng.choice(population, lNo, replace=False).tolist())
-            for _ in range(lNo_samples)
-        ]
+        num_splits = math.comb(num_experiments, lNo)
+        if lNo_samples > num_splits:
+            raise ValueError(
+                f"lNo_samples={lNo_samples} exceeds the {num_splits} possible "
+                f"sets of {lNo} held-out experiments."
+            )
+        # Redraw repeated sets so the sampled splits are distinct
+        splits = []
+        while len(splits) < lNo_samples:
+            split = sorted(rng.choice(population, lNo, replace=False).tolist())
+            if split not in splits:
+                splits.append(split)
 
     # A diagnostic on subsets must not replace the full-data solution.
     prior_state = _save_estimation_state(estimator)
@@ -2115,15 +2124,27 @@ class Estimator:
             for i, l in enumerate(combinations(scenario_numbers, samplesize)):
                 samplelist.append((i, np.sort(l)))
         else:
+            if not replacement and num_samples > math.comb(
+                len(scenario_numbers), samplesize
+            ):
+                raise ValueError(
+                    f"{num_samples} samples requested, but only "
+                    f"{math.comb(len(scenario_numbers), samplesize)} distinct "
+                    f"subsets of {samplesize} experiments exist."
+                )
             for i in range(num_samples):
                 attempts = 0
                 unique_samples = 0  # check for duplicates in each sample
-                while unique_samples <= len(self._return_theta_names()):
+                repeated = True  # subsets drawn without replacement are distinct
+                while unique_samples <= len(self._return_theta_names()) or repeated:
                     sample = rng.choice(
                         scenario_numbers, samplesize, replace=replacement
                     )
                     sample = np.sort(sample).tolist()
                     unique_samples = len(np.unique(sample))
+                    repeated = not replacement and any(
+                        sample == prior for _, prior in samplelist
+                    )
 
                     attempts += 1
                     if attempts > 1000:  # arbitrary timeout limit
