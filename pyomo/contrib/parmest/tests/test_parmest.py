@@ -1971,11 +1971,7 @@ class TestRegularizationCore(unittest.TestCase):
         )
 
     def test_compute_covariance_matrix_badly_scaled_fim_is_not_singular(self):
-        # An uncentered Arrhenius fit: a prefactor near 6e9 next to a parameter
-        # of order 1, with correlation r = 0.99999. F = S C S, S = diag(1/6e9, 1),
-        # C the correlation matrix: both parameters are determined, although an
-        # unscaled rank test calls F rank 1. The covariance is S^-1 C^-1 S^-1,
-        # with C^-1 = [[1, -r], [-r, 1]] / (1 - r^2).
+        # F = S C S with a 6e9 scale and r = 0.99999: not singular despite the scaling
         r = 0.99999
         s = np.array([1.0 / 6e9, 1.0])
         theta_vals = {"theta0": 6e9, "theta1": 1.0}
@@ -2009,9 +2005,7 @@ class TestRegularizationCore(unittest.TestCase):
             parmest._finite_difference_FIM = original_finite_difference_FIM
 
     def test_compute_covariance_matrix_indefinite_fim_raises(self):
-        # [[1, 2], [2, 1]] has eigenvalues 3 and -1: it has full rank, so a
-        # rank test passes it, but it is not a FIM. It is an error in any
-        # units, including the badly scaled ones of the Arrhenius test above.
+        # full rank but indefinite (eigenvalues 3 and -1), in any units
         theta_vals = {"theta0": 6e9, "theta1": 1.0}
         s = np.array([1.0 / 6e9, 1.0])
         indefinite = np.array([[1.0, 2.0], [2.0, 1.0]])
@@ -2023,8 +2017,7 @@ class TestRegularizationCore(unittest.TestCase):
             ):
                 self._covariance_from_fake_fim(fim, theta_vals)
 
-        # a negative diagonal entry, however small, is not PSD either; it is
-        # not reported as a parameter with no information
+        # a negative diagonal entry is indefinite, not "no information"
         with self.assertRaisesRegex(
             RuntimeError, r"FIM is not positive semi-definite.*theta0 \(-?1\)"
         ):
@@ -2033,10 +2026,7 @@ class TestRegularizationCore(unittest.TestCase):
             )
 
     def test_compute_covariance_matrix_round_off_negative_eigenvalue_is_singular(self):
-        # A singular FIM perturbed by round-off can have a slightly negative
-        # eigenvalue (about -5e-14 here). numpy's rank tolerance (about 9e-16)
-        # counts it as full rank, but it is the singular case, not an
-        # indefinite FIM
+        # a slightly negative round-off eigenvalue is singular, not indefinite
         theta_vals = {"theta0": 0.0, "theta1": 0.0}
         fim = np.array([[1.0, 1.0], [1.0, 1.0 - 1e-13]])
         self.assertEqual(np.linalg.matrix_rank(fim), 2)
@@ -2045,8 +2035,7 @@ class TestRegularizationCore(unittest.TestCase):
         ):
             self._covariance_from_fake_fim(fim, theta_vals)
 
-        # the same perturbation in the positive direction is a (badly
-        # conditioned) full-rank FIM, as before
+        # the same perturbation in the positive direction is full rank
         fim = np.array([[1.0, 1.0], [1.0, 1.0 + 1e-13]])
         cov = self._covariance_from_fake_fim(fim, theta_vals)
         self.assertTrue(np.all(np.isfinite(cov.values)))
@@ -2063,8 +2052,7 @@ class TestRegularizationCore(unittest.TestCase):
         names = ["theta0", "theta1"]
         s = np.array([6e9, 1.0])
 
-        # a valid covariance in badly scaled units passes, and the scaling
-        # gives a unit diagonal
+        # a valid badly scaled covariance passes and is scaled to a unit diagonal
         cov = np.outer(s, s) * np.array([[1.0, -0.9], [-0.9, 1.0]])
         scale, scaled = parmest._check_information_matrix(cov, names, inverse=True)
         np.testing.assert_allclose(np.diag(scaled), [1.0, 1.0])
@@ -2077,9 +2065,7 @@ class TestRegularizationCore(unittest.TestCase):
                 np.outer(s, s) * np.array([[1.0, 2.0], [2.0, 1.0]]), names, inverse=True
             )
 
-        # The inverse of a reduced Hessian u u^T + 1e-20 v v^T, which the data
-        # barely determine along v = (theta0 - theta1) / sqrt(2), is
-        # u u^T + 1e20 v v^T: dominated by v, which the error names
+        # the undetermined direction v dominates the inverse and is named
         u = np.array([1.0, 1.0]) / np.sqrt(2)
         v = np.array([1.0, -1.0]) / np.sqrt(2)
         inv_hessian = np.outer(u, u) + 1e20 * np.outer(v, v)

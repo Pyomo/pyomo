@@ -636,12 +636,7 @@ def _compute_jacobian(experiment, theta_vals, step, solver, tee, solver_options)
     return J
 
 
-# A negative eigenvalue of a unit-diagonal scaled FIM (or inverse reduced
-# Hessian) smaller in magnitude than this, relative to the largest eigenvalue,
-# is taken as round-off from a singular matrix, not as evidence that the matrix
-# is indefinite. Forming J.T @ W @ J in floating point perturbs the eigenvalues
-# by about (number of observations) * eps relative to the largest one, far
-# below this tolerance.
+# A negative eigenvalue smaller than this, relative to the largest, is round-off
 _NEGATIVE_EIGENVALUE_RTOL = 1e-8
 
 _SINGULAR_MATRIX_ADVICE = (
@@ -652,32 +647,8 @@ _SINGULAR_MATRIX_ADVICE = (
 
 def _check_information_matrix(matrix, theta_names, inverse=False):
     """
-    Check that a matrix defines a covariance matrix of the parameters
-
-    The matrix is either the FIM (``inverse=False``) or the inverse reduced
-    Hessian, which is the covariance matrix up to a positive factor
-    (``inverse=True``). Either way it must be finite, positive semi-definite
-    and nonsingular. Inversion keeps the signs of the eigenvalues and the
-    condition number, so the same tests apply to both.
-
-    The tests must not depend on the units of the parameters. Rescaling
-    theta_i by s_i turns the FIM F into D F D with D = diag(s), which has the
-    same rank and the same numbers of positive and negative eigenvalues, but
-    an absolute (or largest-singular-value-relative) tolerance on F itself
-    changes with s: e.g. an Arrhenius prefactor of 6e9 next to an activation
-    energy of 6e4 made a well-determined fit look singular. The tests are
-    therefore made on the Jacobi-scaled matrix D M D with
-    D = diag(1 / sqrt(abs(M_ii))), whose diagonal entries are +-1 for every
-    choice of units; Jacobi scaling is within a factor n of the best diagonal
-    scaling for the condition number (van der Sluis 1969). A zero diagonal
-    entry (a parameter with no information) gives a zero row and so a rank
-    deficiency; a negative one gives a diagonal entry of -1 and so a clearly
-    negative eigenvalue.
-
-    An eigenvalue counts as zero if it is below numpy's default
-    ``matrix_rank`` tolerance relative to the largest one, or if it is
-    negative but only by round-off (``_NEGATIVE_EIGENVALUE_RTOL``). A more
-    negative eigenvalue means the matrix is not positive semi-definite.
+    Check that a FIM (or inverse reduced Hessian) is finite, positive
+    semi-definite and nonsingular, after scaling it to a unit diagonal
 
     Parameters
     ----------
@@ -686,13 +657,12 @@ def _check_information_matrix(matrix, theta_names, inverse=False):
     theta_names : list of str
         Names of the estimated parameters
     inverse : bool, optional
-        True if the matrix is an inverse reduced Hessian, False if it is a
-        FIM. Default is False.
+        True if the matrix is an inverse reduced Hessian. Default is False
 
     Returns
     -------
     scale : numpy.ndarray
-        The diagonal of D
+        Diagonal of the scaling matrix D
     scaled_matrix : numpy.ndarray
         The scaled matrix D M D
 
@@ -709,9 +679,8 @@ def _check_information_matrix(matrix, theta_names, inverse=False):
     if not np.all(np.isfinite(matrix)):
         raise RuntimeError(
             f"The {matrix_name} has non-finite entries (nan or inf), so the "
-            f"covariance matrix is not defined. Check that the model can be "
-            f"evaluated at the estimated parameters and that the measurement "
-            f"errors are positive."
+            f"covariance matrix is not defined. Check the model and the "
+            f"measurement errors."
         )
 
     diag = np.abs(np.diag(matrix))
@@ -740,29 +709,23 @@ def _check_information_matrix(matrix, theta_names, inverse=False):
         if inverse:
             raise RuntimeError(
                 f"The reduced Hessian is not positive semi-definite, so the "
-                f"estimate is not a local minimum of the objective and the "
-                f"covariance matrix is not defined. Its inverse has a negative "
+                f"estimate is not a local minimum. Its inverse has a negative "
                 f"eigenvalue ({eigen_values[0]:.3g}, of the inverse scaled to "
                 f"a unit diagonal) in the direction involving: {direction}. "
-                f"The solver may have stopped at a saddle point or before "
-                f"converging; check the solver status, try other initial "
-                f"values, or use another covariance method."
+                f"Check the solver status or try other initial values."
             )
         raise RuntimeError(
             f"The FIM is not positive semi-definite, so it does not define a "
             f"covariance matrix. Its smallest eigenvalue "
             f"({eigen_values[0]:.3g}, of the FIM scaled to a unit diagonal) is "
-            f"negative, in the direction involving: {direction}. A FIM computed "
-            f"from the model's sensitivities is positive semi-definite, so "
-            f"check the measurement errors (or the estimated variance) and the "
-            f"prior FIM."
+            f"negative, in the direction involving: {direction}. Check the "
+            f"measurement errors and the prior FIM."
         )
 
     rank = int(np.sum(eigen_values > rank_tol))
     if rank < n:
         if inverse:
-            # the inverse is dominated by the direction the data do not
-            # determine, so that direction has the largest eigenvalue
+            # the undetermined direction has the largest eigenvalue of the inverse
             raise RuntimeError(
                 f"The reduced Hessian is singular (its inverse has rank {rank} "
                 f"of {n}), so the covariance matrix is not defined: the data "
@@ -892,16 +855,10 @@ def compute_covariance_matrix(
         # the prior information is added with the same scaling for both
         FIM += expanded_prior_FIM * regularization_weight
 
-    # Check that the FIM is finite, positive semi-definite and nonsingular
-    # before inverting it, on the FIM scaled to a unit diagonal so the checks
-    # do not depend on the units of the parameters (see
-    # _check_information_matrix). np.linalg.inv only fails for an exactly
-    # singular matrix; a numerically singular or indefinite FIM would give a
-    # meaningless covariance matrix, so both are errors.
+    # raise if the FIM is non-finite, indefinite or singular
     scale, scaled_FIM = _check_information_matrix(FIM, list(theta_vals.keys()))
 
-    # calculate the covariance matrix from the same scaled matrix,
-    # cov = D (D F D)^-1 D, which avoids inverting the badly scaled F directly
+    # calculate the covariance matrix, cov = D (D F D)^-1 D
     cov = np.linalg.inv(scaled_FIM) * np.outer(scale, scale)
 
     cov = pd.DataFrame(cov, index=theta_vals.keys(), columns=theta_vals.keys())
@@ -1840,8 +1797,7 @@ class Estimator:
                     f"'reduced_hessian' method."
                 )
 
-            # the inverse reduced Hessian is the covariance matrix up to a
-            # positive factor, so it must pass the same checks as a FIM
+            # the inverse reduced Hessian must pass the same checks as a FIM
             _check_information_matrix(
                 inv_red_hes, list(self.estimated_theta.keys()), inverse=True
             )
