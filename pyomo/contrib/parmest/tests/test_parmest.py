@@ -2377,7 +2377,6 @@ class TestParmestBlockEF(unittest.TestCase):
         )
         self.assertEqual(list(obj_at_theta.columns), ["theta", "obj"])
         self.assertEqual(list(obj_at_theta["theta"]), [0.0, 2.0])
-        # Residuals of 1 in both experiments, with the 1/2 of SSE
         self.assertAlmostEqual(obj_at_theta.loc[0, "obj"], 0.5, places=8)
         self.assertTrue(np.isnan(obj_at_theta.loc[1, "obj"]))
 
@@ -2400,7 +2399,6 @@ class TestParmestBlockEF(unittest.TestCase):
     def test_objective_at_theta_partial_failure_and_duplicate_rows(self):
         pest = _build_bounded_estimator([(1.0, 2.0), (2.0, 3.0)])
 
-        # theta=0.5 is feasible for experiment 0 (y=1.5) but not 1 (y=2.5)
         theta_values = pd.DataFrame([[0.5], [0.0], [0.0]], columns=["theta"])
         obj_at_theta = pest.objective_at_theta(theta_values=theta_values)
 
@@ -2414,7 +2412,6 @@ class TestParmestBlockEF(unittest.TestCase):
     def test_experiment_results_at_theta_combined(self):
         pest = _build_bounded_estimator([(1.0, 2.0), (2.0, 3.0)])
 
-        # theta=0.5 is feasible for experiment 0 (y=1.5) but not 1 (y=2.5)
         theta_values = pd.DataFrame([[0.0], [0.5]], columns=["theta"])
         experiment_results = pest.experiment_results_at_theta(theta_values)
 
@@ -2455,7 +2452,7 @@ class TestParmestBlockEF(unittest.TestCase):
 
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
     def test_objective_at_theta_matches_separate_experiments(self):
-        # Without a prior, obj is the mean of the separate experiment solves
+        # Without a prior, obj is the mean of the separate solves
         pest = _build_estimator([(1.0, 2.0), (2.0, 4.0)])
 
         theta_values = pd.DataFrame([[0.0], [1.0], [2.5]], columns=["theta"])
@@ -2470,7 +2467,7 @@ class TestParmestBlockEF(unittest.TestCase):
 
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
     def test_objective_at_theta_is_the_estimation_objective(self):
-        # obj must include terms outside the experiments, such as the L2 prior
+        # obj includes the L2 prior
         exp_list = [
             LinearThetaExperiment(x=x, y=y) for x, y in [(1.0, 2.0), (2.0, 4.0)]
         ]

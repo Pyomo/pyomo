@@ -1477,7 +1477,7 @@ class Estimator:
         self.ef_instance = model
         return model
 
-    # Estimator attributes that hold the last estimate and that cov_est reads
+    # Attributes set by an estimate and read by cov_est
     _ESTIMATION_STATE_ATTRS = (
         "ef_instance",
         "estimated_theta",
@@ -1486,10 +1486,7 @@ class Estimator:
     )
 
     def _save_estimation_state(self):
-        """
-        Return the solved model, estimated theta and objective value that are
-        set, for use with _restore_estimation_state.
-        """
+        """Return the estimation attributes that are set."""
         state = {}
         for attr in self._ESTIMATION_STATE_ATTRS:
             if hasattr(self, attr):
@@ -1497,10 +1494,7 @@ class Estimator:
         return state
 
     def _restore_estimation_state(self, state):
-        """
-        Restore the state returned by _save_estimation_state, removing
-        attributes that were not set when it was saved.
-        """
+        """Restore the state from _save_estimation_state."""
         for attr in self._ESTIMATION_STATE_ATTRS:
             if attr in state:
                 setattr(self, attr, state[attr])
@@ -2354,9 +2348,9 @@ class Estimator:
         Returns
         -------
         optimal : bool
-            True if the solve is optimal.
+            True if the solve is optimal
         termination_condition : pyomo.opt.TerminationCondition
-            Solver termination condition.
+            Solver termination condition
         """
         sol = SolverFactory('ipopt')
         if self.solver_options is not None:
@@ -2376,12 +2370,9 @@ class Estimator:
         Returns
         -------
         experiment_rows : list
-            [experiment, obj, solver_termination] for each experiment.
+            [experiment, obj, solver_termination] for each experiment
         objective : float or None
-            The objective that theta_est minimizes, or None if the
-            experiments are solved separately.
-
-        Objective values are NaN if the solve is not optimal.
+            Objective that theta_est minimizes, None if solved separately
         """
         experiment_rows = []
 
@@ -2400,8 +2391,6 @@ class Estimator:
                 experiment_rows.append([experiment_number, obj, str(termination)])
             return experiment_rows, None
 
-        # With theta fixed the scenario blocks are decoupled, so an optimal
-        # combined solve means every experiment is optimal
         model = self._create_scenario_blocks(theta_vals=theta, fix_theta=True)
         optimal, termination = self._solve_fixed_theta_model(model)
         for i in model.scenario_indices:
@@ -2411,8 +2400,7 @@ class Estimator:
                 obj = np.nan
             experiment_number = pyo.value(model.scenario_number[i])
             experiment_rows.append([experiment_number, obj, str(termination)])
-        # The combined objective, not the mean of the experiment rows, so any
-        # term outside the experiments (e.g., a prior) is included
+        # Includes terms outside the experiments, e.g., a prior
         objective = pyo.value(model.Obj) if optimal else np.nan
         return experiment_rows, objective
 
@@ -2421,7 +2409,7 @@ class Estimator:
     ):
         """
         Objective value and solver termination of each experiment, solved with
-        theta fixed at each row of theta_values.
+        theta fixed at each row of theta_values
 
         Parameters
         ----------
@@ -2429,10 +2417,9 @@ class Estimator:
             Theta values to evaluate. If None, the initial theta values from
             the experiment models are used.
         separate_experiments: bool, optional
-            If True, solve each experiment separately to get its own solver
-            termination. If False, solve all experiments together, which is
-            faster but reports the same termination for every experiment.
-            Default is False.
+            If True, solve each experiment separately to get its own
+            termination. If False, solve all together (faster) and report the
+            same termination for every experiment. Default is False.
 
         Returns
         -------
@@ -2448,10 +2435,8 @@ class Estimator:
 
     def _results_at_theta(self, theta_values, separate_experiments):
         """
-        Solve with theta fixed at each row of theta_values. Return the
-        experiment_results_at_theta table and a table with columns
-        theta_names and ``obj``, the objective that theta_est minimizes
-        (NaN with separate_experiments).
+        Return the experiment_results_at_theta table and the
+        objective_at_theta table (obj is NaN if separate_experiments).
         """
         template_model = self._create_parmest_model(0)
         theta_names, theta_cuids = self._expanded_theta_info(template_model)
@@ -2469,10 +2454,9 @@ class Estimator:
         task_mgr = utils.ParallelTaskManager(len(all_thetas))
         local_tasks = task_mgr.global_to_local_data(list(enumerate(all_thetas)))
 
-        # The combined solves overwrite the estimation model used by cov_est
+        # Combined solves overwrite the estimation attributes used by cov_est
         prior_state = self._save_estimation_state()
 
-        # One (experiment rows, objective row) pair per theta
         local_results = []
         try:
             for theta_index, theta in local_tasks:
@@ -2504,7 +2488,7 @@ class Estimator:
 
     def objective_at_theta(self, theta_values=None, initialize_parmest_model=False):
         """
-        Objective value for each theta, solved with fixed theta values.
+        Objective value for each theta, solved with fixed theta values
 
         Parameters
         ----------
