@@ -1101,8 +1101,10 @@ class TestRooneyBiegler(unittest.TestCase):
                 "lr_stat",
                 0.9,
                 0.95,
-                "asymptote",
-                "rate_constant",
+                "starting_asymptote",
+                "starting_rate_constant",
+                "converged_asymptote",
+                "converged_rate_constant",
             ],
         )
         self.assertEqual(intervals.index.names, ["profiled_theta", "alpha"])
@@ -1128,8 +1130,8 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertTrue(prof["success"].all())
         # The asymptote is fixed at each grid value, and the rate constant is
         # re-estimated
-        np.testing.assert_allclose(prof["asymptote"], prof.index)
-        for a, b in prof["rate_constant"].items():
+        np.testing.assert_allclose(prof["converged_asymptote"], prof.index)
+        for a, b in prof["converged_rate_constant"].items():
             self.assertAlmostEqual(
                 b, _rooney_biegler_profiled_rate_constant(self.data, a), places=5
             )
@@ -1158,10 +1160,19 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertEqual(inits[0]["rate_constant"], 1.0)
         prof = prof.loc["asymptote"]
         self.assertAlmostEqual(
-            inits[1]["rate_constant"], prof.loc[19.0, "rate_constant"], places=10
+            inits[1]["rate_constant"],
+            prof.loc[19.0, "converged_rate_constant"],
+            places=10,
         )
         self.assertAlmostEqual(
-            inits[2]["rate_constant"], prof.loc[20.0, "rate_constant"], places=10
+            inits[2]["rate_constant"],
+            prof.loc[20.0, "converged_rate_constant"],
+            places=10,
+        )
+        # The starting values of each solve are recorded
+        self.assertEqual(
+            [init["rate_constant"] for init in inits],
+            prof["starting_rate_constant"].tolist(),
         )
 
         pest = self._estimator(estimator_class=_InitRecordingEstimator)
@@ -1230,8 +1241,8 @@ class TestRooneyBiegler(unittest.TestCase):
                 prof_on["obj"].to_numpy(), prof_off["obj"].to_numpy(), atol=1e-8
             )
             np.testing.assert_allclose(
-                prof_on["rate_constant"].to_numpy(),
-                prof_off["rate_constant"].to_numpy(),
+                prof_on["converged_rate_constant"].to_numpy(),
+                prof_off["converged_rate_constant"].to_numpy(),
                 atol=1e-6,
             )
 
@@ -1336,7 +1347,12 @@ class TestRooneyBiegler(unittest.TestCase):
 
         ssr_hat = ssr(theta_hat["asymptote"], theta_hat["rate_constant"])
         ssr_prof = np.array(
-            [ssr(a, b) for a, b in zip(prof["asymptote"], prof["rate_constant"])]
+            [
+                ssr(a, b)
+                for a, b in zip(
+                    prof["converged_asymptote"], prof["converged_rate_constant"]
+                )
+            ]
         )
         if obj_function == "SSE":
             # unknown variance profiled out: N * log(SSR / SSR_hat)
@@ -1407,7 +1423,9 @@ class TestRooneyBiegler(unittest.TestCase):
         expected = np.array(
             [
                 neg2_log_posterior(a, b) - hat
-                for a, b in zip(prof["asymptote"], prof["rate_constant"])
+                for a, b in zip(
+                    prof["converged_asymptote"], prof["converged_rate_constant"]
+                )
             ]
         )
         np.testing.assert_allclose(prof["lr_stat"], expected, rtol=1e-6, atol=1e-8)
@@ -1487,7 +1505,7 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertTrue(prof.drop(index=120.0)["success"].all())
         for a in (15.0, 17.0):
             self.assertAlmostEqual(
-                prof.loc[a, "rate_constant"],
+                prof.loc[a, "converged_rate_constant"],
                 _rooney_biegler_profiled_rate_constant(self.data, a),
                 places=5,
             )
@@ -1609,19 +1627,6 @@ class TestRooneyBiegler(unittest.TestCase):
         # lr_stat stays below 3.0 above theta_hat
         self.assertTrue(np.isnan(row["upper"]))
         self.assertFalse(row["upper_bounded"])
-
-    def test_profile_theta_name_matches_column_raises(self):
-        class ObjThetaEstimator(parmest.Estimator):
-            def _expanded_theta_info(self, model):
-                return ["asymptote", "obj"], None
-
-        pest = self._estimator(estimator_class=ObjThetaEstimator)
-        with self.assertRaisesRegex(
-            ValueError,
-            r"Theta name\(s\) \['obj'\] match profiles column names; use "
-            r"return_theta_paths=False\.",
-        ):
-            pest.profile_likelihood("asymptote")
 
     def test_profile_invalid_arguments_raises(self):
         pest = self._estimator()

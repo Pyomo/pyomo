@@ -3075,9 +3075,12 @@ class Estimator:
                         "success": success,
                         "solve_time": time.time() - t0,
                     }
-                    if return_theta_paths and success:
-                        for tname, tval in theta_conv.items():
-                            row[tname] = tval
+                    if return_theta_paths:
+                        for tname, tval in init_theta.items():
+                            row[f"starting_{tname}"] = tval
+                        if success:
+                            for tname, tval in theta_conv.items():
+                                row[f"converged_{tname}"] = tval
                     rows.append(row)
 
                     # Stop this side of the profile (the other side is
@@ -3153,8 +3156,9 @@ class Estimator:
             Stop a side of theta_hat ("neighbor") or a theta ("none") after
             this many consecutive failed solves. Default is None (no limit).
         return_theta_paths: bool, optional
-            If True, include the estimated value of every theta at each grid
-            value (one column per theta name). Default is True.
+            If True, include the starting (``starting_<theta>``) and estimated
+            (``converged_<theta>``) value of every theta at each grid value.
+            Default is True.
         max_rebaseline: int, optional
             Maximum number of times the profiles are solved again from a new
             baseline, when a lower objective is found. Default is 0 (the
@@ -3174,7 +3178,8 @@ class Estimator:
             ``status`` (termination condition or exception message),
             ``success``, ``solve_time`` (seconds), ``lr_stat``, one column per
             alpha (True if lr_stat is below the threshold) and, if
-            return_theta_paths is True, one column per theta name. For S
+            return_theta_paths is True, ``starting_<theta>`` and
+            ``converged_<theta>`` columns. For S
             experiments with N residuals, lr_stat is 2 * S * (obj - obj_hat)
             for "SSE_weighted" and N * log(obj / obj_hat) for "SSE" (variance
             profiled out); it is NaN for other objectives, for "SSE" with
@@ -3262,22 +3267,6 @@ class Estimator:
                     f"grid key(s) {sorted(unknown_grid)} are not profiled "
                     f"thetas: {profiled_theta_list}."
                 )
-        # Theta columns of profiles would overwrite these
-        reserved = {
-            "profiled_theta",
-            "theta_value",
-            "obj",
-            "status",
-            "success",
-            "solve_time",
-            "lr_stat",
-        }
-        if return_theta_paths and reserved.intersection(theta_names):
-            raise ValueError(
-                f"Theta name(s) {sorted(reserved.intersection(theta_names))} "
-                f"match profiles column names; use return_theta_paths=False."
-            )
-
         # Check the grids before the baseline, so bad input fails before any
         # solve
         grids = {}
