@@ -619,11 +619,12 @@ def _build_multistart_table(theta_starts):
     Returns
     -------
     pd.DataFrame
-        Starting values plus ``converged_<theta>``, ``final_objective``,
+        ``starting_<theta>``, ``converged_<theta>``, ``final_objective``,
         ``solver_termination``, ``initialization_termination`` and
-        ``solve_time`` columns, all missing (NaN or None) until filled.
+        ``solve_time`` columns; all but the starting values are missing
+        (NaN or None) until filled.
     """
-    multistart_result = theta_starts.copy()
+    multistart_result = theta_starts.add_prefix("starting_")
     for name in theta_starts.columns:
         multistart_result[f"converged_{name}"] = np.nan
     multistart_result["final_objective"] = np.nan
@@ -2695,8 +2696,8 @@ class Estimator:
         Returns
         -------
         multistart_result: pd.DataFrame
-            One row per start: starting and converged (``converged_<theta>``)
-            theta values, ``final_objective``, ``solver_termination``,
+            One row per start: starting (``starting_<theta>``) and converged
+            (``converged_<theta>``) theta values, ``final_objective``, ``solver_termination``,
             ``initialization_termination`` (None if initialize_states is
             False) and ``solve_time`` (seconds, including initialization).
         best_theta: dict or None

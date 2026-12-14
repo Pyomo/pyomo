@@ -88,12 +88,13 @@ the data and :class:`~pyomo.contrib.parmest.experiment.Experiment` class from th
     ...     n_starts=8, multistart_sampling_method="latin_hypercube", seed=42
     ... )
     >>> list(results.columns)
-    ['asymptote', 'rate_constant', 'converged_asymptote', 'converged_rate_constant',
-     'final_objective', 'solver_termination', 'initialization_termination', 'solve_time']
+    ['starting_asymptote', 'starting_rate_constant', 'converged_asymptote',
+     'converged_rate_constant', 'final_objective', 'solver_termination',
+     'initialization_termination', 'solve_time']
 
 ``results`` is a Pandas DataFrame with one row per start and these columns:
 
-* one column per parameter (e.g., ``asymptote``) with its starting value,
+* ``starting_<name>`` with the starting value of each parameter,
 * ``converged_<name>`` with the converged value of each parameter,
 * ``final_objective`` with the objective value at the converged parameters,
 * ``solver_termination`` with the solver termination condition,

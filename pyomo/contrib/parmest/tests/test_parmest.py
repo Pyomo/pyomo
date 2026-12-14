@@ -855,7 +855,10 @@ class TestRooneyBiegler(unittest.TestCase):
             user_supplied_vals=starts
         )
         # The starts are kept as supplied
-        pd.testing.assert_frame_equal(result[["asymptote", "rate_constant"]], starts)
+        pd.testing.assert_frame_equal(
+            result[["starting_asymptote", "starting_rate_constant"]],
+            starts.add_prefix("starting_"),
+        )
         self.assertEqual(list(result["initialization_termination"]), ["optimal"] * 2)
         # Both starts reach the paper estimate (no state leaks between starts)
         for i in range(2):
