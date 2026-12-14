@@ -1005,6 +1005,57 @@ def _expand_prior_FIM(experiment, prior_FIM):
     return expanded_prior_FIM
 
 
+# Attributes set by a fit and read afterwards (e.g., by cov_est). Estimator
+# sets the first four; _DeprecatedEstimator sets ef_instance and parmest_model.
+_ESTIMATION_STATE_ATTRS = (
+    "ef_instance",
+    "estimated_theta",
+    "obj_value",
+    "obj_probability_constant",
+    "parmest_model",
+)
+
+
+def _save_estimation_state(estimator):
+    """
+    Save the estimation attributes of an estimator
+
+    Parameters
+    ----------
+    estimator : Estimator or _DeprecatedEstimator
+        Estimator about to run fits that overwrite its estimate
+
+    Returns
+    -------
+    state : dict
+        Values of the attributes in _ESTIMATION_STATE_ATTRS that are set
+    """
+    state = {}
+    for attr in _ESTIMATION_STATE_ATTRS:
+        if hasattr(estimator, attr):
+            state[attr] = getattr(estimator, attr)
+    return state
+
+
+def _restore_estimation_state(estimator, state):
+    """
+    Restore the attributes saved by _save_estimation_state and remove the
+    ones that were not set
+
+    Parameters
+    ----------
+    estimator : Estimator or _DeprecatedEstimator
+        Estimator passed to _save_estimation_state
+    state : dict
+        Return value of _save_estimation_state
+    """
+    for attr in _ESTIMATION_STATE_ATTRS:
+        if attr in state:
+            setattr(estimator, attr, state[attr])
+        elif hasattr(estimator, attr):
+            delattr(estimator, attr)
+
+
 def _count_residuals(experiment_list):
     """Count the scalar observations appearing in the built-in SSE."""
     return sum(
@@ -1101,18 +1152,7 @@ def _leave_n_out_bootstrap(
         ]
 
     # A diagnostic on subsets must not replace the full-data solution.
-    fit_attributes = (
-        'ef_instance',
-        'obj_value',
-        'estimated_theta',
-        'obj_probability_constant',
-        'parmest_model',
-    )
-    saved_fit = {
-        name: vars(estimator)[name]
-        for name in fit_attributes
-        if name in vars(estimator)
-    }
+    prior_state = _save_estimation_state(estimator)
 
     results = []
     try:
@@ -1130,9 +1170,7 @@ def _leave_n_out_bootstrap(
             )
             results.append((held_out, test, training))
     finally:
-        for name in fit_attributes:
-            vars(estimator).pop(name, None)
-        vars(estimator).update(saved_fit)
+        _restore_estimation_state(estimator, prior_state)
     return results
 
 
@@ -2259,11 +2297,16 @@ class Estimator:
         task_mgr = utils.ParallelTaskManager(bootstrap_samples)
         local_list = task_mgr.global_to_local_data(global_list)
 
+        # Fits on resampled data must not replace the full-data estimate
+        prior_state = _save_estimation_state(self)
         bootstrap_theta = list()
-        for idx, sample in local_list:
-            objval, thetavals = self._Q_opt(bootlist=list(sample))
-            thetavals['samples'] = sample
-            bootstrap_theta.append(thetavals)
+        try:
+            for idx, sample in local_list:
+                objval, thetavals = self._Q_opt(bootlist=list(sample))
+                thetavals['samples'] = sample
+                bootstrap_theta.append(thetavals)
+        finally:
+            _restore_estimation_state(self, prior_state)
 
         global_bootstrap_theta = task_mgr.allgather_global_data(bootstrap_theta)
         bootstrap_theta = pd.DataFrame(global_bootstrap_theta)
@@ -2319,12 +2362,17 @@ class Estimator:
         task_mgr = utils.ParallelTaskManager(len(global_list))
         local_list = task_mgr.global_to_local_data(global_list)
 
+        # Fits on subsets must not replace the full-data estimate
+        prior_state = _save_estimation_state(self)
         lNo_theta = list()
-        for idx, sample in local_list:
-            objval, thetavals = self._Q_opt(bootlist=list(sample))
-            lNo_s = list(set(range(len(self.exp_list))) - set(sample))
-            thetavals['lNo'] = np.sort(lNo_s)
-            lNo_theta.append(thetavals)
+        try:
+            for idx, sample in local_list:
+                objval, thetavals = self._Q_opt(bootlist=list(sample))
+                lNo_s = list(set(range(len(self.exp_list))) - set(sample))
+                thetavals['lNo'] = np.sort(lNo_s)
+                lNo_theta.append(thetavals)
+        finally:
+            _restore_estimation_state(self, prior_state)
 
         global_bootstrap_theta = task_mgr.allgather_global_data(lNo_theta)
         lNo_theta = pd.DataFrame(global_bootstrap_theta)

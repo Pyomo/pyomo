@@ -2278,6 +2278,29 @@ class TestParmestBlockEF(unittest.TestCase):
         self.assertEqual(pest.obj_probability_constant, len(observations))
         self.assertEqual(pest.estimated_theta, full_fit)
 
+    @unittest.skipUnless(ipopt_available, "Test requires ipopt")
+    def test_resampling_keeps_full_data_estimate(self):
+        # Bootstrap and leave-N-out fits must not replace the estimate that
+        # cov_est uses.
+        runs = {
+            "theta_est_bootstrap": lambda pest: pest.theta_est_bootstrap(3, seed=0),
+            "theta_est_leaveNout": lambda pest: pest.theta_est_leaveNout(1),
+        }
+        for method, run in runs.items():
+            with self.subTest(method=method):
+                pest = _build_estimator([(0.0, y) for y in [1.0, 3.0, 9.0, 4.0]])
+                obj, theta = pest.theta_est()
+                model = pest.ef_instance
+                cov = pest.cov_est()
+
+                run(pest)
+
+                self.assertIs(pest.ef_instance, model)
+                self.assertEqual(pest.obj_value, obj)
+                self.assertEqual(pest.obj_probability_constant, 4)
+                self.assertEqual(pest.estimated_theta, theta)
+                pd.testing.assert_frame_equal(pest.cov_est(), cov)
+
     def test_bootstrap_sample_list_small_training_set(self):
         # With one theta, a sample of two training experiments is redrawn
         # until it contains both, which takes more than two draws for some
