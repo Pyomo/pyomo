@@ -191,75 +191,36 @@ can be computed without relying on strong distributional assumptions. This metho
 Likelihood Ratio Test
 ---------------------
 
-Use :meth:`~pyomo.contrib.parmest.parmest.Estimator.theta_est` to fit the model,
-:meth:`~pyomo.contrib.parmest.parmest.Estimator.objective_at_theta` to evaluate
-candidate parameter vectors on the same data, and
-:meth:`~pyomo.contrib.parmest.parmest.Estimator.likelihood_ratio_test` to
-classify the candidates. The output gives a Boolean column for each
-confidence level in ``alphas``. For example, ``0.95`` represents 95% confidence.
-With ``return_thresholds=True``, the method also returns the cutoffs in the
-same units as the input objective.
+Fit the model with :meth:`~pyomo.contrib.parmest.parmest.Estimator.theta_est`, evaluate candidate parameter values with
+:meth:`~pyomo.contrib.parmest.parmest.Estimator.objective_at_theta`, and classify them with
+:meth:`~pyomo.contrib.parmest.parmest.Estimator.likelihood_ratio_test`, which adds a Boolean column for each confidence
+level in ``alphas`` (e.g., ``0.95``). With ``return_thresholds=True``, it also
+returns the cutoffs in the units of the objective.
 
-Let :math:`Q(\theta)` be the objective returned by parmest, a mean of the
-per-experiment objectives over :math:`S` experiments, and :math:`\hat\theta`
-be the unrestricted fit. The likelihood-ratio statistic is twice the
-difference between the unrestricted and restricted maximized log-likelihoods.
-Under regularity conditions it is asymptotically :math:`\chi^2_p`, where
-:math:`p` is the number of fitted scalar parameters fixed by the candidate.
-This method fixes the full parameter vector. It does not profile subsets of
-the fitted parameters.
+Let :math:`Q(\theta)` be the parmest objective, the mean over :math:`S`
+experiments, :math:`\hat\theta` the fit, and :math:`p` the number of fitted
+scalar parameters. The cutoff at confidence level :math:`a` is:
 
-* For unregularized ``SSE`` with independent Gaussian errors of unknown common
-  variance, let :math:`n` be the number of scalar residuals in the objective.
-  Profiling the variance gives
+* ``SSE`` (unknown common variance, :math:`n` residuals):
+  :math:`Q(\hat\theta)\exp(\chi^2_{p,a}/n)`, which requires
+  :math:`Q(\hat\theta) > 0` and :math:`n > p`.
+* ``SSE_weighted`` (known measurement errors):
+  :math:`Q(\hat\theta) + \chi^2_{p,a}/(2S)`.
+* Custom objectives and the deprecated interface:
+  :math:`Q(\hat\theta)[1 + \chi^2_{p,a}/(S - p)]`, which assumes one
+  residual per experiment.
 
-  .. math::
-
-     T(\theta) = n\log\!\left(\frac{Q(\theta)}{Q(\hat\theta)}\right).
-
-  Thus the cutoff at confidence level :math:`a` is
-  :math:`Q(\hat\theta)\exp(\chi^2_{p,a}/n)`. This calculation requires a
-  positive fitted SSE and :math:`n>p`.
-
-* For unregularized ``SSE_weighted`` with independent Gaussian errors and
-  known, fixed measurement standard deviations, the summed objective is
-  the negative log-likelihood up to a constant. The statistic is
-
-  .. math::
-
-     T(\theta) = 2S\left[Q(\theta)-Q(\hat\theta)\right].
-
-  The cutoff is :math:`Q(\hat\theta) + \chi^2_{p,a}/(2S)`. A shared, known
-  standard deviation can be supplied for every measurement to use this
-  case.
-
-For custom objectives and the deprecated estimator interface, parmest
-retains the historical chi-squared approximation using
-:math:`Q(\hat\theta)[1+\chi^2_{p,a}/(S-p)]`. This rule assumes a constant
-multiple of SSE with one independent scalar residual per experiment and
-unknown common variance. A generic loss or a user-supplied negative
-log-likelihood need not have this interpretation. A nonzero L2 penalty is
-incompatible with these likelihood-ratio calculations.
-
-The chi-squared approximation assumes an identifiable model, an interior
-true parameter, and comparable minimized objectives on the same data. In
-small samples, at parameter boundaries, or with weak identifiability, the
-reported region may differ from the intended coverage. See
-`Wilks (1938) <https://doi.org/10.1214/aoms/1177732360>`_,
-`Seber and Wild, Section 5.2.3 <https://doi.org/10.1002/0471725315.ch5>`_,
-and `Self and Liang (1987) <https://doi.org/10.1080/01621459.1987.10478472>`_.
+The objective must be unregularized. The :math:`\chi^2` approximation
+(`Wilks, 1938 <https://doi.org/10.1214/aoms/1177732360>`_) can be poor for
+small samples, weakly identifiable models, or parameters at a bound
+(`Self and Liang, 1987 <https://doi.org/10.1080/01621459.1987.10478472>`_).
 
 Leave-N-Out
 -----------
 
-:meth:`~pyomo.contrib.parmest.parmest.Estimator.theta_est_leaveNout` fits each
-complement after leaving out ``lNo`` experiments.
-:meth:`~pyomo.contrib.parmest.parmest.Estimator.leaveNout_bootstrap_test` fits
-the held-out experiments themselves and compares that fit with the bootstrap
-cloud from the complementary training set. Both subsets must support their
-respective fits. This comparison is a sensitivity diagnostic. In particular,
-the held-out estimator and the training estimator can have different
-sampling variances, so the membership flags do not give a calibrated
-hypothesis test.
-
-A random seed controls the split and training draws together. The training draws retain the existing bootstrap requirement for more distinct experiments than fitted parameters.
+:meth:`~pyomo.contrib.parmest.parmest.Estimator.theta_est_leaveNout` fits each complement after leaving out ``lNo``
+experiments. :meth:`~pyomo.contrib.parmest.parmest.Estimator.leaveNout_bootstrap_test` fits the held-out experiments and
+checks whether that estimate lies in the bootstrap region of the remaining
+experiments. The two estimates can have different sampling variances, so
+treat the result as a sensitivity check, not a calibrated test. ``seed`` sets
+both the splits and the bootstrap draws.

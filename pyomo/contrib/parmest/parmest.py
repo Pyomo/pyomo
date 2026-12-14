@@ -105,8 +105,8 @@ def SSE(model):
 def SSE_weighted(model):
     """
     Returns an expression that is used to compute the 'SSE_weighted' objective,
-    assuming independent Gaussian errors with known measurement standard
-    deviations defined in the annotated Pyomo model
+    assuming Gaussian i.i.d. errors, with measurement error standard deviation
+    defined in the annotated Pyomo model
 
     Parameters
     ----------
