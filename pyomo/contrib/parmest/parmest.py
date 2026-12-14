@@ -2596,8 +2596,11 @@ class Estimator:
 
         For unregularized SSE, the unknown common Gaussian variance is
         profiled out. For SSE_weighted, the measurement variances are treated
-        as known. Custom objectives use the historical SSE approximation,
-        assuming one independent scalar residual per experiment.
+        as known; with L2 regularization the region is a posterior region.
+        Custom objectives use the historical SSE approximation, assuming one
+        independent scalar residual per experiment. With nonzero
+        regularization, only SSE_weighted is supported (as in
+        profile_likelihood).
 
         Parameters
         ----------
@@ -2626,9 +2629,16 @@ class Estimator:
                 obj_at_theta, obj_value, alphas, return_thresholds=return_thresholds
             )
 
-        if self.regularization is not None and self.regularization_weight:
+        known_variance = (
+            self.obj_function == ObjectiveType.SSE_weighted
+            or self.obj_function is SSE_weighted
+        )
+        regularized = self.regularization is not None and self.regularization_weight
+        if regularized and not known_variance:
             raise ValueError(
-                "Likelihood-ratio tests require an unregularized objective."
+                "likelihood_ratio_test is not defined for 'SSE' or custom "
+                "objectives with regularization: 'SSE' weighs the prior as if "
+                "sigma = 1. Use 'SSE_weighted' with measurement errors."
             )
 
         num_residuals = None
@@ -2642,10 +2652,7 @@ class Estimator:
             len(self._return_theta_names()),
             len(self.exp_list),
             num_residuals=num_residuals,
-            known_variance=(
-                self.obj_function == ObjectiveType.SSE_weighted
-                or self.obj_function is SSE_weighted
-            ),
+            known_variance=known_variance,
         )
 
     def confidence_region_test(

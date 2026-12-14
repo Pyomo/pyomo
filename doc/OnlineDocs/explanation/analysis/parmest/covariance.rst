@@ -210,7 +210,9 @@ scalar parameters. The cutoff at confidence level :math:`a` is:
   :math:`Q(\hat\theta)[1 + \chi^2_{p,a}/(S - p)]`, which assumes one
   residual per experiment.
 
-The objective must be unregularized. The :math:`\chi^2` approximation
+With a nonzero L2 regularization weight, only ``SSE_weighted`` is supported,
+and the region is a posterior region; ``SSE`` would weigh the prior as if :math:`\sigma = 1`.
+The :math:`\chi^2` approximation
 (`Wilks, 1938 <https://doi.org/10.1214/aoms/1177732360>`_) can be poor for
 small samples, weakly identifiable models, or parameters at a bound
 (`Self and Liang, 1987 <https://doi.org/10.1080/01621459.1987.10478472>`_).

@@ -2251,6 +2251,45 @@ class TestParmestBlockEF(unittest.TestCase):
         # The chi-squared(2) quantile is -2 log(1 - confidence level).
         self.assertAlmostEqual(thresholds[0.95], 0.05 ** (-2 / 3))
 
+    def test_likelihood_ratio_regularization_follows_profile_likelihood(self):
+        # As in profile_likelihood: SSE_weighted with an L2 prior keeps the
+        # known-variance cutoff (a posterior region); SSE with a prior raises.
+        prior = pd.DataFrame([[1.0]], index=['theta'], columns=['theta'])
+        candidates = pd.DataFrame({'theta': [1.0, 2.0], 'obj': [0.9, 1.0]})
+
+        pest = parmest.Estimator(
+            [LinearThetaExperiment(0.0, 1.0, measurement_std=1.0)] * 2,
+            obj_function='SSE_weighted',
+            regularization='L2',
+            prior_FIM=prior,
+        )
+        _, thresholds = pest.likelihood_ratio_test(
+            candidates, 0.0, [0.95], return_thresholds=True
+        )
+        self.assertAlmostEqual(thresholds[0.95], 3.841458820694124 / 4)
+
+        pest = parmest.Estimator(
+            [LinearThetaExperiment(0.0, 1.0)] * 2,
+            obj_function='SSE',
+            regularization='L2',
+            prior_FIM=prior,
+        )
+        with self.assertRaisesRegex(ValueError, "Use 'SSE_weighted'"):
+            pest.likelihood_ratio_test(candidates, 1.0, [0.95])
+
+        # A zero weight leaves the objective unregularized
+        pest = parmest.Estimator(
+            [LinearThetaExperiment(0.0, 1.0)] * 2,
+            obj_function='SSE',
+            regularization='L2',
+            prior_FIM=prior,
+            regularization_weight=0.0,
+        )
+        _, thresholds = pest.likelihood_ratio_test(
+            candidates, 1.0, [0.95], return_thresholds=True
+        )
+        self.assertAlmostEqual(thresholds[0.95], np.exp(3.841458820694124 / 2))
+
     def test_likelihood_ratio_requires_positive_residual_scale(self):
         pest = _build_estimator([(0.0, 1.0), (0.0, 1.0)])
         candidates = pd.DataFrame({'theta': [1.0], 'obj': [0.0]})
