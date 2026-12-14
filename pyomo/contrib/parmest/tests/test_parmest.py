@@ -1337,9 +1337,7 @@ class TestReactorDesign_DAE(unittest.TestCase):
             inv_reduced_hessian_barrier,
         )
 
-        # Number of residuals.
-        # In this example, there are 20 time points, 3 measured outputs (ca, cb,
-        # cc), and 1 experiment = 60 residuals in the SSE
+        # Number of residuals: 20 time points x 3 outputs x 1 experiment
         n = 60
 
         # Compute covariance using parmest
@@ -2421,9 +2419,7 @@ class TestCountTotalExperiments(unittest.TestCase):
 
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
     def test_cov_est_multi_output_matches_linear_regression(self):
-        # y = theta + x and z = 2 * theta + x are linear in theta, so the
-        # covariance is exactly s^2 / (J.T @ J) with s^2 = RSS / (N - p) and
-        # N = 6 residuals (3 experiments x 2 outputs), not 3 data points
+        # Linear in theta: covariance is s^2 / (J.T @ J) with N = 6 residuals
         data = [(1.0, 2.0), (2.0, 4.5), (3.0, 4.0)]
         pest = _build_estimator(data, include_second_output=True)
         obj, theta = pest.theta_est()
@@ -2441,8 +2437,7 @@ class TestCountTotalExperiments(unittest.TestCase):
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
     @unittest.skipIf(not pynumero_ASL_available, "pynumero_ASL is not available")
     def test_cov_est_multi_output_reduced_hessian_matches_linear_regression(self):
-        # The reduced-Hessian path uses the same residual count n as the
-        # finite-difference path, so it gives the same exact answer
+        # Same exact answer as the finite-difference path
         data = [(1.0, 2.0), (2.0, 4.5), (3.0, 4.0)]
         pest = _build_estimator(data, include_second_output=True)
         pest.theta_est()
@@ -2497,8 +2492,7 @@ class TestCountTotalExperiments(unittest.TestCase):
 
 
 class HeterogeneousOutputExperiment(Experiment):
-    # Measures either y[t] = theta * t or z[t] = 2 * theta * t, so experiments
-    # can differ in the output measured and in the number of data points
+    # Measures y[t] = theta * t or y[t] = 2 * theta * t; data points may differ
     def __init__(self, output, data):
         self.output = output
         self.data = dict(data)
@@ -2543,9 +2537,7 @@ class HeterogeneousOutputExperiment(Experiment):
 @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
 class TestHeterogeneousExperiments(unittest.TestCase):
     def test_different_outputs_and_data_points_across_experiments(self):
-        # Experiment 0 measures y at 3 times; experiment 1 measures z at 2
-        # times. The model is linear in theta, so theta and its covariance
-        # equal the exact linear-regression results over the 5 residuals.
+        # Linear in theta: matches linear regression over the 5 residuals
         data_y = {1.0: 1.1, 2.0: 1.9, 3.0: 3.2}
         data_z = {1.0: 2.1, 2.0: 3.8}
         exp_list = [

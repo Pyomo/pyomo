@@ -452,12 +452,8 @@ def _count_experiment_residuals(experiment_list):
     """
     Counts the number of residuals (measured values) in the list of experiments
 
-    This is the n in the measurement error variance estimate
-    sigma^2 = sum(r**2) / (n - p). Every key of the "experiment_outputs"
-    suffix contributes one squared residual to the SSE objective, so each key
-    is counted, including outputs of different variables (e.g., `m.CA[t]`,
-    `m.CB[t]`) measured at the same data point. Counting only the data points
-    in that case would overestimate sigma^2 by (n - p) / (n_points - p).
+    This is the n in sigma^2 = sum(r**2) / (n - p). Each key of the
+    "experiment_outputs" suffix contributes one residual.
 
     Assumptions:
 
