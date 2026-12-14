@@ -295,9 +295,7 @@ class TestParmestCovEst(unittest.TestCase):
 
 class SineExperiment(Experiment):
     """
-    One point of y = sin(k x). Unlike the Rooney-Biegler example, the SSE has
-    several local minima in k, so the multistart tests use it to check that
-    the best start is kept.
+    One point of y = sin(k x); the SSE has several local minima in k.
     """
 
     def __init__(self, x, y):
@@ -330,8 +328,7 @@ class SineExperiment(Experiment):
 
 
 def _build_sine_estimator(noise=0.02):
-    # Synthetic data from k = 2 with Gaussian noise of standard deviation
-    # noise. A start at k = 6 converges to a worse local minimum near k = 6.2.
+    # Synthetic data from k = 2 with Gaussian noise
     xs = np.linspace(0.2, 3.0, 8)
     ys = np.sin(2.0 * xs) + noise * np.random.default_rng(0).standard_normal(8)
     exp_list = [SineExperiment(x, float(y)) for x, y in zip(xs, ys)]
@@ -406,8 +403,7 @@ class TestRooneyBiegler(unittest.TestCase):
         **kwargs,
     ):
         """
-        Estimator for the Rooney-Biegler data (self.data by default), with
-        the built-in SSE objective by default
+        Estimator for the Rooney-Biegler data
         """
         if data is None:
             data = self.data
@@ -860,15 +856,14 @@ class TestRooneyBiegler(unittest.TestCase):
             starts.add_prefix("starting_"),
         )
         self.assertEqual(list(result["initialization_termination"]), ["optimal"] * 2)
-        # Both starts reach the paper estimate (no state leaks between starts)
+        # Both starts reach the paper estimate
         for i in range(2):
             self.assertAlmostEqual(result.loc[i, "converged_asymptote"], 19.1426, 3)
             self.assertAlmostEqual(result.loc[i, "converged_rate_constant"], 0.5311, 3)
         self.assertAlmostEqual(best_obj, 2.1658556, places=6)
         self.assertEqual(pest.estimated_theta, best_theta)
 
-        # Without the state initialization, the column is not filled and the
-        # starts reach the same estimate
+        # Without initialization the column is not filled
         result_off, _, _ = pest.theta_est_multistart(
             user_supplied_vals=starts, initialize_states=False
         )
@@ -878,8 +873,7 @@ class TestRooneyBiegler(unittest.TestCase):
         )
 
     def test_multistart_initialize_states_at_start_theta(self):
-        # Each Experiment builds y at the measured value; after the
-        # initialization y must be consistent with the start theta instead
+        # After initialization, y must be consistent with the start theta
         pest = self._estimator()
         model = pest._create_scenario_blocks(
             theta_vals={"asymptote": 20.0, "rate_constant": 0.3}
@@ -905,9 +899,7 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertTrue(model.Obj.active)
 
     def test_multistart_initialization_failure_keeps_experiment_values(self):
-        # y cannot exceed 25, so no states are consistent with asymptote = 90
-        # (y is at least 35 at every hour). The initialization fails, each
-        # block keeps the Experiment's values, and the start is still solved.
+        # No states are consistent with asymptote = 90, so initialization fails
         class BoundedOutputExperiment(RooneyBieglerExperiment):
             def create_model(self):
                 super().create_model()
@@ -928,7 +920,6 @@ class TestRooneyBiegler(unittest.TestCase):
             self.assertAlmostEqual(pyo.value(block.asymptote), 90.0)
             self.assertFalse(block.asymptote.fixed)
 
-        # theta_est_multistart records the failed initialization and warns once
         log = io.StringIO()
         with LoggingIntercept(log, "pyomo.contrib.parmest", logging.WARNING):
             result, best_theta, _ = pest.theta_est_multistart(
@@ -946,10 +937,9 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertAlmostEqual(best_theta["asymptote"], 19.1426, places=3)
 
     def test_multistart_best_start_is_kept(self):
-        # The Rooney-Biegler SSE has one minimum within the bounds, so this
-        # test uses the sine model, which has several
+        # The sine model has several local minima
         pest = _build_sine_estimator()
-        # Best start first, so leftover state from the last solve is detected
+        # Best start first, to detect state left by the last solve
         starts = pd.DataFrame({"k": [2.3, 6.0]})
         multistart_result, best_theta, best_obj = pest.theta_est_multistart(
             user_supplied_vals=starts
@@ -957,15 +947,12 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertAlmostEqual(multistart_result.loc[1, "converged_k"], 6.18, places=1)
         self.assertAlmostEqual(best_theta["k"], 2.0, delta=0.01)
         self.assertLess(best_obj, multistart_result.loc[1, "final_objective"])
-        # The best start's solution is restored as-is, not solved again.
         self.assertEqual(pest.estimated_theta, best_theta)
         self.assertEqual(pest.obj_value, best_obj)
         self.assertEqual(
             pyo.value(pest.ef_instance.parmest_theta["k"]), best_theta["k"]
         )
-        # cov_est must match a run whose only start is the best one.
-        # reduced_hessian uses ef_instance; finite_difference uses
-        # estimated_theta.
+        # cov_est must match a run whose only start is the best one
         ref = _build_sine_estimator()
         ref.theta_est_multistart(user_supplied_vals=pd.DataFrame({"k": [2.3]}))
         methods = ["finite_difference"]
@@ -997,8 +984,7 @@ class TestRooneyBiegler(unittest.TestCase):
         )
 
     def test_multistart_some_starts_fail(self):
-        # Start 5 is not optimal and start 10 raises, so the best start is the
-        # only optimal one (90), and the failed starts are recorded, not raised
+        # Start 5 is not optimal and start 10 raises; neither is raised
         pest = self._estimator(estimator_class=_FailingStartsEstimator)
         pest.nonoptimal_starts = (5.0,)
         pest.exception_starts = (10.0,)
@@ -1021,8 +1007,7 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertTrue(multistart_result["final_objective"][:2].isna().all())
         self.assertTrue(multistart_result["converged_asymptote"][:2].isna().all())
         self.assertIn("Start 1 raised an exception: solver failed", log.getvalue())
-        # Neither failed start ran the initialization, so neither counts as an
-        # initialization failure
+        # Neither failed start ran the initialization
         self.assertNotIn("State initialization", log.getvalue())
         self.assertAlmostEqual(best_theta["asymptote"], 19.1426, places=3)
         self.assertAlmostEqual(
@@ -1428,10 +1413,7 @@ class TestModelVariants(unittest.TestCase):
                     pest.theta_est_multistart(n_starts=2, seed=0)
                 continue
 
-            # Starts keyed by this variant's theta names (plain, quoted or
-            # unquoted indices), or by theta_vals for the indexed variant.
-            # Each theta gets two values, so there are two starts:
-            # (asymptote, rate_constant) = (20.0, 1.0) and (10.0, 0.2).
+            # Two starts, keyed by this variant's theta names
             theta_names = parmest_input["theta_names"]
             if len(theta_names) == 2:
                 starts = {theta_names[0]: [20.0, 10.0], theta_names[1]: [1.0, 0.2]}
@@ -1453,8 +1435,7 @@ class TestModelVariants(unittest.TestCase):
         pest = parmest.Estimator(
             self.input["vars_index"]["exp_list"], obj_function=self.objective_function
         )
-        # Quoted names, in a different order from the model. One value per
-        # theta is one start.
+        # Quoted names in a different order; one value per theta is one start
         starts = {"theta['rate_constant']": 0.4, "theta['asymptote']": 21.0}
         theta_starts = pest._generate_initial_theta(user_supplied_vals=starts)
         self.assertEqual(

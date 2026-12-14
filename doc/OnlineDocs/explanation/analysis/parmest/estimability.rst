@@ -52,14 +52,8 @@ issues.
 
 In parmest, multistart optimization is performed with
 :class:`~pyomo.contrib.parmest.parmest.Estimator.theta_est_multistart`, which solves the parameter estimation
-problem from several starting values and returns the best start that terminates optimally. The starting values are
-sampled between the parameter bounds, so every fitted parameter must have finite lower and upper bounds. The
-``multistart_sampling_method`` argument selects ``"uniform_random"`` (the default), ``"latin_hypercube"``, or
-``"sobol_sampling"`` (which works best when ``n_starts`` is a power of 2), and ``seed`` makes the starting values
-reproducible. Starting values can also be given directly with ``user_supplied_vals``.
-
-The example below uses multistart optimization to estimate the parameters of the Rooney-Biegler model, with
-the data and :class:`~pyomo.contrib.parmest.experiment.Experiment` class from the :ref:`driversection` Section:
+problem from several starting values and keeps the best optimal start. Every fitted parameter needs finite
+bounds. The example below uses the Rooney-Biegler model from the :ref:`driversection` Section:
 
 .. testsetup:: *
     :skipif: not __import__('pyomo.contrib.parmest.parmest').contrib.parmest.parmest.parmest_available
@@ -102,8 +96,6 @@ the data and :class:`~pyomo.contrib.parmest.experiment.Experiment` class from th
   values (``None`` if ``initialize_states=False``), and
 * ``solve_time`` with the time in seconds taken by the start.
 
-The converged values and objective are missing (NaN) for a start that did not terminate optimally. Comparing
-the converged values and objectives of the optimal starts shows whether the estimate depends on the
-initialization.
-The solution of the best start is kept in the :class:`~pyomo.contrib.parmest.parmest.Estimator` object, so
-methods such as :class:`~pyomo.contrib.parmest.parmest.Estimator.cov_est` can be called afterwards.
+Converged values are NaN for a start that did not terminate optimally. The solution of the best start is kept in the
+:class:`~pyomo.contrib.parmest.parmest.Estimator` object, so methods such as
+:class:`~pyomo.contrib.parmest.parmest.Estimator.cov_est` can be called afterwards.

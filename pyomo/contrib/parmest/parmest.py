@@ -560,7 +560,7 @@ def _sample_initial_theta(
     Parameters
     ----------
     multistart_sampling_method : str or MultistartSamplingMethod
-        Sampling method.
+        "uniform_random", "latin_hypercube" or "sobol_sampling".
     n_starts : int
         Number of starts.
     lower_bounds, upper_bounds : np.ndarray
@@ -583,46 +583,40 @@ def _sample_initial_theta(
             f"'{multistart_sampling_method}'. Choose from: "
             f"{[e.value for e in MultistartSamplingMethod]}."
         )
-    # numbers.Integral also accepts numpy integers; bool is not a count
     if not isinstance(n_starts, numbers.Integral) or isinstance(n_starts, bool):
         raise TypeError("n_starts must be an integer.")
     if n_starts <= 0:
         raise ValueError("n_starts must be greater than zero.")
 
-    # Each method gives samples in [0, 1], shape (n_starts, n_theta)
     n_theta = len(lower_bounds)
     if multistart_sampling_method == MultistartSamplingMethod.uniform_random:
-        # Local RNG, so the global random state is unchanged
         rng = np.random.default_rng(seed)
         samples = rng.random((n_starts, n_theta))
     elif multistart_sampling_method == MultistartSamplingMethod.latin_hypercube:
         sampler = scipy.stats.qmc.LatinHypercube(d=n_theta, seed=seed)
         samples = sampler.random(n=n_starts)
     else:
-        # Scrambled, so the first point is not the origin
         sampler = scipy.stats.qmc.Sobol(d=n_theta, scramble=True, seed=seed)
         samples = sampler.random(n=n_starts)
 
-    # Scale the samples to the theta bounds
     return lower_bounds + (upper_bounds - lower_bounds) * samples
 
 
 def _build_multistart_table(theta_starts):
     """
-    Add the result columns filled in by theta_est_multistart.
+    Add the empty result columns that theta_est_multistart fills in.
 
     Parameters
     ----------
     theta_starts : pd.DataFrame
-        Starting values, one row per start and one column per theta.
+        Starting values, one column per theta.
 
     Returns
     -------
     pd.DataFrame
         ``starting_<theta>``, ``converged_<theta>``, ``final_objective``,
         ``solver_termination``, ``initialization_termination`` and
-        ``solve_time`` columns; all but the starting values are missing
-        (NaN or None) until filled.
+        ``solve_time`` columns; all but the starting values are empty.
     """
     multistart_result = theta_starts.add_prefix("starting_")
     for name in theta_starts.columns:
@@ -1524,8 +1518,7 @@ class Estimator:
 
         model.theta_link_constraints = pyo.ConstraintList()
 
-        # Theta values each Experiment built its model with (its states are
-        # consistent with these). Used by _initialize_scenario_states.
+        # Theta each Experiment built its states with
         model._parmest_experiment_theta = {}
 
         # Link scenario-local theta variables to the parent/global EF theta vars.
@@ -1573,13 +1566,11 @@ class Estimator:
         self.ef_instance = model
         return model
 
-    # Estimator attributes that each _Q_opt call overwrites with its solution
     _ESTIMATION_STATE_ATTRS = ("ef_instance", "estimated_theta", "obj_value")
 
     def _save_estimation_state(self):
         """
-        Return the solved model, estimated theta and objective value that are
-        set, for use with _restore_estimation_state.
+        Save the solution attributes that _Q_opt overwrites.
         """
         state = {}
         for attr in self._ESTIMATION_STATE_ATTRS:
@@ -1589,8 +1580,7 @@ class Estimator:
 
     def _restore_estimation_state(self, state):
         """
-        Restore the state returned by _save_estimation_state, removing
-        attributes that were not set when it was saved.
+        Restore the attributes saved by _save_estimation_state.
         """
         for attr in self._ESTIMATION_STATE_ATTRS:
             if attr in state:
@@ -1600,25 +1590,8 @@ class Estimator:
 
     def _initialize_scenario_states(self, model):
         """
-        Initialize the states of each scenario block at its current theta
-
-        Each experiment model is built by its Experiment class, usually with
-        states that are consistent with the Experiment's own theta values. When
-        theta is moved to a new point (a multistart start or a profile grid
-        value), those states no longer match it. Each scenario block is
-        therefore solved with every theta fixed at its current value (for a
-        typical model this is a square solve), so that the full estimation
-        problem starts from states consistent with theta. Theta is then
-        returned to its previous fixed/free status.
-
-        A direct solve can fail when the new theta is far from the theta the
-        states were built with (e.g., a stiff ODE trajectory). In that case
-        theta is moved from the Experiment's values to the new values in
-        ``continuation_steps`` equal steps, each solve starting from the
-        previous one, for each number of steps in turn.
-
-        If no attempt terminates optimally, the block's variable values are
-        restored to what they were before and a warning is logged.
+        Initialize each scenario block's states at its current theta by solving
+        it with theta fixed, retrying with continuation in theta if needed.
 
         Parameters
         ----------
@@ -1628,16 +1601,15 @@ class Estimator:
         Returns
         -------
         termination : pyomo.opt.TerminationCondition or str
-            "optimal" if every block solved optimally, otherwise the
-            termination condition (or exception message) of the first block
-            that did not.
+            "optimal" if every block solved, otherwise the first failing
+            termination condition.
         """
         sol = SolverFactory('ipopt')
         if self.solver_options is not None:
             for key in self.solver_options:
                 sol.options[key] = self.solver_options[key]
 
-        # Number of equal theta steps tried in turn; 1 is a direct solve
+        # Equal theta steps tried in turn; 1 is a direct solve
         continuation_steps = (1, 4, 16)
         theta_names = list(model._parmest_theta_names)
         experiment_theta = getattr(model, "_parmest_experiment_theta", {})
@@ -1647,8 +1619,7 @@ class Estimator:
                 results = sol.solve(block, tee=self.tee, load_solutions=False)
             except Exception as exc:
                 return False, f"exception: {exc}"
-            # Load values only after an optimal solve, so a failed solve never
-            # overwrites the current point
+            # Load only optimal solutions so a failed solve keeps the current point
             if check_optimal_termination(results):
                 block.solutions.load_from(results)
                 return True, results.solver.termination_condition
@@ -1670,8 +1641,7 @@ class Estimator:
             saved_values = [v.value for v in block_vars]
             objectives = list(block.component_objects(pyo.Objective))
 
-            # Reuse the block's own objective so models with extra degrees of
-            # freedom are initialized at their best fit for this theta
+            # Use the block's objective so extra degrees of freedom are fit
             for obj in objectives:
                 obj.activate()
             results_ok = False
@@ -1680,7 +1650,6 @@ class Estimator:
                 for n_steps in continuation_steps:
                     if n_steps > 1 and origin == target:
                         break
-                    # Each attempt starts from the Experiment's initialization
                     for v, value in zip(block_vars, saved_values):
                         v.set_value(value, skip_validation=True)
                     for step in range(1, n_steps + 1):
@@ -1726,16 +1695,15 @@ class Estimator:
         """
         Create the table of starting theta values for theta_est_multistart.
 
-        Theta names and bounds come from the first experiment. Every theta
-        needs finite bounds, and all starting values must be within them.
+        Every theta needs finite bounds, and user-supplied values must be
+        within them.
 
         Parameters
         ----------
         seed : int, optional
             Random seed for sampling. Default is None.
         n_starts : int, optional
-            Number of starts to sample. Not used with user_supplied_vals.
-            Default is None.
+            Number of starts to sample. Default is None.
         multistart_sampling_method : str or MultistartSamplingMethod, optional
             See theta_est_multistart. Default is None (uniform_random).
         user_supplied_vals : dict or pd.DataFrame, optional
@@ -1744,12 +1712,10 @@ class Estimator:
         Returns
         -------
         pd.DataFrame
-            Starting values, one row per start and one column per theta (in
-            model order).
+            Starting values, one row per start, one column per theta.
         """
         parmest_model = self._create_parmest_model(0)
 
-        # Same theta names as _Q_opt uses
         theta_names = list(self._expanded_theta_info(parmest_model)[0])
         lower_bounds = []
         upper_bounds = []
@@ -1757,7 +1723,6 @@ class Estimator:
             theta_var = parmest_model.find_component(name)
             lower_bounds.append(theta_var.lb)
             upper_bounds.append(theta_var.ub)
-        # Missing bounds (None) become NaN
         lower_bounds = np.array(lower_bounds, dtype=float)
         upper_bounds = np.array(upper_bounds, dtype=float)
 
@@ -1782,13 +1747,10 @@ class Estimator:
             )
 
         if user_supplied_vals is not None:
-            # multistart_sampling_method is not used with user_supplied_vals
             if isinstance(user_supplied_vals, dict):
-                # Check the names before converting or counting the values
                 self._normalize_theta_dataframe(
                     pd.DataFrame(columns=list(user_supplied_vals)), model=parmest_model
                 )
-                # A single value per theta is one start
                 starts = {}
                 for name, vals in user_supplied_vals.items():
                     starts[name] = np.atleast_1d(vals)
@@ -1803,17 +1765,14 @@ class Estimator:
                 raise TypeError(
                     "user_supplied_vals must be a dict or a pandas DataFrame."
                 )
-            # Match to the model theta names and order
             theta_starts = self._normalize_theta_dataframe(
                 user_supplied_vals, model=parmest_model
             )
-            # Results are filled by row position, so drop the user's index
             theta_starts = theta_starts.reset_index(drop=True)
             if len(theta_starts) == 0:
                 raise ValueError(
                     "user_supplied_vals must contain at least one starting value."
                 )
-            # NaN fails both comparisons, so it is also rejected
             theta_arr = theta_starts.to_numpy(dtype=float)
             above_lower = theta_arr >= lower_bounds
             below_upper = theta_arr <= upper_bounds
@@ -1881,13 +1840,11 @@ class Estimator:
             If True, fix the theta values in the model. If False, leave them free.
             Default is False.
         multistart : bool, optional
-            If True, return the termination condition, and return None values
-            instead of raising if the solve is not optimal. Default is False.
+            If True, return None values instead of raising if the solve is
+            not optimal. Default is False.
         initialize_states : bool, optional
-            If True, initialize each scenario block's states at theta_vals
-            (see _initialize_scenario_states) before the estimation solve. The
-            termination of that step is stored in
-            ``self._initialization_termination``. Default is False.
+            If True, initialize the scenario states at theta_vals first.
+            Default is False.
 
         Returns
         -------
@@ -1899,9 +1856,6 @@ class Estimator:
             If fix_theta is True, this is the objective value at the fixed
             theta values. If the fixed-theta problem does not return a
             solution, obj_value is None.
-
-            If multistart is True and the solve is not optimal, obj_value is
-            None.
         theta_estimates : dict or None
             Dictionary of theta values keyed by theta name.
 
@@ -1910,9 +1864,6 @@ class Estimator:
 
             If fix_theta is True, this contains the fixed theta values used in
             the model.
-
-            If multistart is True and the solve is not optimal,
-            theta_estimates is None.
         var_values : pd.DataFrame, optional
             DataFrame of variable values for the variables specified in
             return_values. Only returned when fix_theta and multistart are
@@ -1930,7 +1881,6 @@ class Estimator:
         )
         expanded_theta_names = list(model._parmest_theta_names)
 
-        # Make the states consistent with the starting theta
         self._initialization_termination = None
         if initialize_states:
             self._initialization_termination = self._initialize_scenario_states(model)
@@ -1966,8 +1916,7 @@ class Estimator:
             obj_value = None
             return obj_value, theta_estimates, termination_condition
 
-        # If not fixing theta, a non-optimal solve raises, or in multistart
-        # mode returns only the termination condition
+        # A non-optimal solve raises, or returns None values in multistart mode
         if not fix_theta and not check_optimal_termination(solve_result):
             if multistart:
                 return None, None, termination_condition
@@ -1985,8 +1934,7 @@ class Estimator:
         self.obj_value = obj_value
         self.estimated_theta = theta_estimates
 
-        # If fixing theta or multistart, return objective value, theta
-        # estimates, and solver status
+        # Return objective value, theta estimates, and solver status
         if fix_theta or multistart:
             return obj_value, theta_estimates, termination_condition
 
@@ -2659,15 +2607,8 @@ class Estimator:
         Parameter estimation using all scenarios in the data, from multiple
         starting values of theta
 
-        Each start is solved as in theta_est. Every theta needs finite bounds.
-        The best start is the optimal start with the smallest objective; its
-        solution is kept on the Estimator (e.g., for cov_est).
-
-        By default, each start first solves every experiment with theta fixed
-        at the start values, so the model states (e.g., a discretized ODE
-        trajectory) are consistent with that start. Without this step every
-        start would begin from the states the Experiment class built for its
-        own theta values, and only theta would differ between starts.
+        Every theta needs finite bounds. The best optimal start is kept on
+        the Estimator (e.g., for cov_est).
 
         Parameters
         ----------
@@ -2684,22 +2625,18 @@ class Estimator:
         seed: int, optional
             Random seed for sampling. Default is None.
         file_name: str, optional
-            If given, write multistart_result to this CSV file. Default is
-            None (not written).
+            If given, write multistart_result to this CSV file. Default is None
         initialize_states: bool, optional
-            If True, initialize the states of every experiment at each start's
-            theta values before solving (see above). If an experiment's
-            initialization does not solve optimally, that start uses the
-            Experiment's initialization and a warning is logged. Default is
-            True.
+            If True, initialize the model states at each start's theta before
+            solving. Default is True.
 
         Returns
         -------
         multistart_result: pd.DataFrame
-            One row per start: starting (``starting_<theta>``) and converged
-            (``converged_<theta>``) theta values, ``final_objective``, ``solver_termination``,
+            One row per start: ``starting_<theta>`` and ``converged_<theta>``
+            theta values, ``final_objective``, ``solver_termination``,
             ``initialization_termination`` (None if initialize_states is
-            False) and ``solve_time`` (seconds, including initialization).
+            False) and ``solve_time`` (seconds).
         best_theta: dict or None
             Theta values of the best start. None if no start is optimal.
         best_obj: float
@@ -2719,11 +2656,9 @@ class Estimator:
         theta_names = list(theta_starts.columns)
         multistart_result = _build_multistart_table(theta_starts)
 
-        # _Q_opt overwrites these; restore them if no start is optimal
         prior_state = self._save_estimation_state()
 
-        # Best optimal start so far. Non-optimal objectives (e.g., at
-        # infeasible points) are not comparable, so only optimal starts count.
+        # Only optimal starts are compared
         best_obj = np.nan
         best_theta = None
         best_model = None
@@ -2750,9 +2685,7 @@ class Estimator:
                 )
             multistart_result.at[i, "solve_time"] = time.time() - t0
 
-            # theta_hat is None unless the solve terminated optimally:
-            # _Q_opt(multistart=True) applies check_optimal_termination, the
-            # check assert_optimal_termination makes in theta_est
+            # theta_hat is None unless the solve was optimal
             if theta_hat is not None:
                 multistart_result.at[i, "final_objective"] = obj
                 for name in theta_names:
@@ -2764,8 +2697,6 @@ class Estimator:
 
         if initialize_states:
             init_status = multistart_result["initialization_termination"]
-            # None means the initialization did not run (e.g., the start
-            # raised before it), which is not an initialization failure
             n_init_failed = int(
                 (init_status.notna() & (init_status != "optimal")).sum()
             )
@@ -2783,7 +2714,6 @@ class Estimator:
             )
             self._restore_estimation_state(prior_state)
         else:
-            # Keep the best start's solution (e.g., for cov_est)
             self.ef_instance = best_model
             self.estimated_theta = best_theta
             self.obj_value = best_obj
