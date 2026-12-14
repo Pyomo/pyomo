@@ -492,7 +492,7 @@ def profile_likelihood_plot(
     profiles, intervals=None, filename=None, y="lr_stat", ylabel=None, show=True
 ):
     """
-    Plot profile likelihood curves from Estimator.profile_likelihood results.
+    Plot profile likelihood curves from Estimator.profile_likelihood results
 
     Parameters
     ----------
@@ -544,7 +544,7 @@ def profile_likelihood_plot(
         ax.plot(subset.index, subset[y], marker="o", linewidth=1.5)
         failed = subset[~subset["success"]]
         if len(failed) > 0:
-            # Failed solves have no y value, so mark them on the x-axis
+            # Failed solves have no y value; mark them on the x-axis
             ax.scatter(
                 failed.index,
                 np.zeros(len(failed)),
@@ -556,7 +556,6 @@ def profile_likelihood_plot(
                 clip_on=False,
             )
             ax.legend(loc="best", prop={"size": 8})
-        # The thresholds are on the lr_stat scale
         if intervals is not None and y == "lr_stat":
             for threshold in intervals.loc[theta, "threshold"]:
                 ax.axhline(threshold, color="tab:orange", linestyle="--", linewidth=1.0)
@@ -564,8 +563,6 @@ def profile_likelihood_plot(
         ax.set_ylabel(ylabel)
         ax.set_title(f"profiled_theta: {theta}")
 
-    # Space the subplots so an x-axis label does not overlap the title of the
-    # subplot below it
     fig.tight_layout()
 
     if filename is not None:

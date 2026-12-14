@@ -354,10 +354,7 @@ class _FailingStartsEstimator(parmest.Estimator):
 
 
 class _InitRecordingEstimator(parmest.Estimator):
-    """
-    Estimator that records the initial theta values of each profile solve and
-    the number of theta_est_multistart calls.
-    """
+    """Estimator that records profile solve starting thetas and multistart calls"""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -375,11 +372,7 @@ class _InitRecordingEstimator(parmest.Estimator):
 
 
 def _rooney_biegler_profiled_rate_constant(data, asymptote):
-    """
-    Rate constant that minimizes the sum of squared residuals of the
-    Rooney-Biegler model with the asymptote fixed, found with scipy
-    (independently of parmest).
-    """
+    """Rate constant minimizing the SSE with the asymptote fixed, found with scipy"""
     t = data["hour"].to_numpy(float)
     y = data["y"].to_numpy(float)
     return scipy.optimize.minimize_scalar(
@@ -1122,14 +1115,12 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertEqual(
             list(intervals.index), [("asymptote", 0.9), ("asymptote", 0.95)]
         )
-        # The user grid is sorted, and theta_hat is added to it
         prof = prof.loc["asymptote"]
         np.testing.assert_allclose(
             prof.index, [16.0, 19.0, theta_hat["asymptote"], 22.0]
         )
         self.assertTrue(prof["success"].all())
-        # The asymptote is fixed at each grid value, and the rate constant is
-        # re-estimated
+        # The asymptote is fixed; the rate constant is re-estimated
         np.testing.assert_allclose(prof["converged_asymptote"], prof.index)
         for a, b in prof["converged_rate_constant"].items():
             self.assertAlmostEqual(
@@ -1139,9 +1130,7 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertAlmostEqual(prof["obj"].min(), new_obj_hat, places=8)
 
     def test_profile_warmstart_neighbor_values_used(self):
-        # theta_hat["rate_constant"] is deliberately off (1.0 instead of
-        # 0.53) so that warm-started initial values are distinguishable from
-        # theta_hat
+        # theta_hat["rate_constant"] is off so warm starts differ from it
         theta_hat = {"asymptote": 19.0, "rate_constant": 1.0}
         grid = [19.0, 20.0, 21.0]
 
@@ -1155,8 +1144,7 @@ class TestRooneyBiegler(unittest.TestCase):
         )
         inits = pest.profile_theta_inits
         self.assertEqual([init["asymptote"] for init in inits], grid)
-        # First solve starts from theta_hat; each later solve starts from the
-        # previous converged point
+        # First solve starts from theta_hat, later ones from the previous point
         self.assertEqual(inits[0]["rate_constant"], 1.0)
         prof = prof.loc["asymptote"]
         self.assertAlmostEqual(
@@ -1186,14 +1174,12 @@ class TestRooneyBiegler(unittest.TestCase):
 
     def test_copy_scenario_values_warm_starts_states(self):
         pest = self._estimator()
-        # Solved model with the asymptote fixed at 20
         pest._Q_opt(
             theta_vals={"asymptote": 20.0, "rate_constant": 0.5},
             fixed_theta_values={"asymptote": 20.0},
         )
         source = pest.ef_instance
         b20 = pyo.value(source.parmest_theta["rate_constant"])
-        # New model for the next grid value; its states are the Experiment's
         target = pest._create_scenario_blocks(
             theta_vals={"asymptote": 21.0, "rate_constant": b20},
             fixed_theta_values={"asymptote": 21.0},
@@ -1204,19 +1190,18 @@ class TestRooneyBiegler(unittest.TestCase):
         hours = self.data["hour"].to_numpy(float)
         for i, hour in enumerate(hours):
             block = target.exp_scenarios[i]
-            # free states and thetas come from the previous solution
+            # Free states and thetas come from the previous solution
             self.assertAlmostEqual(
                 pyo.value(block.y), 20.0 * (1 - np.exp(-b20 * hour)), places=6
             )
             self.assertAlmostEqual(pyo.value(block.rate_constant), b20, places=6)
-            # the fixed (profiled) theta keeps the new grid value
+            # The fixed theta keeps the new grid value
             self.assertEqual(pyo.value(block.asymptote), 21.0)
             self.assertTrue(block.asymptote.fixed)
             self.assertAlmostEqual(
                 target._parmest_experiment_theta[i, "asymptote"], 20.0
             )
 
-        # The initialization then makes the states consistent with 21
         pest._initialize_scenario_states(target)
         for i, hour in enumerate(hours):
             block = target.exp_scenarios[i]
@@ -1249,8 +1234,7 @@ class TestRooneyBiegler(unittest.TestCase):
     def test_profile_failure_recorded_continue(self):
         pest = self._estimator()
         obj_hat, theta_hat = pest.theta_est()
-        # asymptote = 150 is outside the model bounds (0.1, 100), so that
-        # solve fails while the neighboring grid points still succeed.
+        # asymptote = 150 is outside the model bounds, so only that solve fails
         with LoggingIntercept(level=logging.WARNING) as LOG:
             prof, _, _, _ = pest.profile_likelihood(
                 "asymptote",
@@ -1269,9 +1253,7 @@ class TestRooneyBiegler(unittest.TestCase):
 
     def test_profile_nonoptimal_point_records_termination(self):
         pest = self._estimator(solver_options={"max_iter": 1})
-        # Solves that stop at the iteration limit are recorded with their
-        # termination condition, not as exceptions. theta_hat is off, so one
-        # iteration does not reach the profile optimum.
+        # Iteration-limit solves are recorded by termination condition
         prof, intervals, _, _ = pest.profile_likelihood(
             "asymptote",
             grid=[18.0, 21.0],
@@ -1284,8 +1266,7 @@ class TestRooneyBiegler(unittest.TestCase):
         )
         self.assertFalse(prof["success"].any())
         self.assertTrue(prof["obj"].isna().all())
-        # With every solve failed, no point is in the region and no interval
-        # is bounded
+        # With every solve failed, no interval is bounded
         self.assertFalse(prof[0.95].any())
         self.assertTrue(intervals[["lower", "upper"]].isna().all().all())
         self.assertFalse(intervals["lower_bounded"].any())
@@ -1293,7 +1274,6 @@ class TestRooneyBiegler(unittest.TestCase):
 
     def test_profile_auto_grid_from_bounds(self):
         pest = self._estimator()
-        # rate_constant bounds are (0, 10)
         grid = pest._build_profile_grid(
             profiled_theta="rate_constant",
             grid=None,
@@ -1338,7 +1318,7 @@ class TestRooneyBiegler(unittest.TestCase):
         )
         self.assertTrue(prof["success"].all())
 
-        # Independent calculation from the model y = a * (1 - exp(-b * t))
+        # Independent calculation from y = a * (1 - exp(-b * t))
         t = self.data["hour"].to_numpy(float)
         y = self.data["y"].to_numpy(float)
 
@@ -1355,10 +1335,10 @@ class TestRooneyBiegler(unittest.TestCase):
             ]
         )
         if obj_function == "SSE":
-            # unknown variance profiled out: N * log(SSR / SSR_hat)
+            # Variance profiled out
             expected = len(y) * np.log(ssr_prof / ssr_hat)
         else:
-            # known variance: (SSR - SSR_hat) / sigma^2
+            # Known variance
             expected = (ssr_prof - ssr_hat) / sigma**2
         np.testing.assert_allclose(prof["lr_stat"], expected, rtol=1e-6, atol=1e-8)
 
@@ -1375,11 +1355,7 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertTrue(prof["lr_stat"].isna().all())
 
     def _l2_prior(self):
-        """
-        Gaussian prior for the L2 tests: mean theta_ref and precision
-        prior_FIM, centered away from the unregularized estimate so that it
-        moves the profile
-        """
+        """Gaussian prior for the L2 tests, centered away from the estimate"""
         prior_FIM = pd.DataFrame(
             [[0.5, 0.0], [0.0, 10.0]],
             index=["asymptote", "rate_constant"],
@@ -1405,9 +1381,7 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertNotIn("lr_stat", LOG.getvalue())
         self.assertTrue(prof["success"].all())
 
-        # Independent calculation: -2 log posterior is SSR / sigma^2 plus the
-        # prior quadratic form. The objective adds the penalty once per
-        # experiment, so the prior precision is S * prior_FIM.
+        # Independent calculation; the penalty is added once per experiment
         t = self.data["hour"].to_numpy(float)
         y = self.data["y"].to_numpy(float)
         P = prior_FIM.to_numpy(float)
@@ -1438,20 +1412,16 @@ class TestRooneyBiegler(unittest.TestCase):
         with LoggingIntercept(level=logging.WARNING) as LOG:
             prof, _, _, _ = pest.profile_likelihood("asymptote", grid=[18.0, 21.0])
         self.assertIn(
-            "profile_likelihood: with the 'SSE' objective and regularization, "
-            "the prior is weighed against residuals that are not scaled by the "
-            "measurement error (as if sigma = 1), so lr_stat is not defined and "
-            "is set to NaN. Supply the measurement errors and use "
-            "'SSE_weighted'.",
+            "profile_likelihood: lr_stat is not defined for the 'SSE' "
+            "objective with regularization, which weighs the prior as if "
+            "sigma = 1, and is set to NaN.",
             LOG.getvalue(),
         )
         self.assertTrue(prof["success"].all())
         self.assertTrue(prof["lr_stat"].isna().all())
 
     def test_profile_lr_stat_perfect_fit(self):
-        # Data exactly on the model with asymptote = 19 and rate_constant =
-        # 0.5, so SSE_hat = 0 and the likelihood ratio is not defined for the
-        # SSE objective.
+        # Data exactly on the model, so SSE_hat = 0
         data = self.data.copy()
         data["y"] = 19.0 * (1 - np.exp(-0.5 * data["hour"]))
         pest = self._estimator(data=data)
@@ -1463,9 +1433,8 @@ class TestRooneyBiegler(unittest.TestCase):
                 obj_hat=0.0,
             )
         self.assertIn(
-            "profile_likelihood: the baseline objective is zero (a perfect "
-            "fit), so lr_stat is not defined for the 'SSE' objective and is "
-            "set to NaN.",
+            "profile_likelihood: the baseline objective is zero, so "
+            "lr_stat is set to NaN.",
             LOG.getvalue(),
         )
         self.assertTrue(prof["success"].all())
@@ -1475,20 +1444,16 @@ class TestRooneyBiegler(unittest.TestCase):
         pest = self._estimator()
         branches = pest._split_grid_at_center([1.0, 1.5, 2.0, 2.5, 3.0], center=2.0)
         self.assertEqual(branches, [[2.0, 2.5, 3.0], [1.5, 1.0]])
-        # Grid values are rounded, so center may differ slightly from the grid
-        # value; the closest grid value still starts the upper side.
+        # The closest grid value starts the upper side
         branches = pest._split_grid_at_center([1.0, 2.0, 3.0], center=2.0 + 1e-15)
         self.assertEqual(branches, [[2.0, 3.0], [1.0]])
-        # A side with no values is left out.
         branches = pest._split_grid_at_center([2.0, 2.5], center=2.0)
         self.assertEqual(branches, [[2.0, 2.5]])
 
     def test_profile_failures_stop_only_one_side(self):
         pest = self._estimator()
         obj_hat, theta_hat = pest.theta_est()
-        # The solve at 120 (above the asymptote upper bound of 100) fails,
-        # which stops the upper side before 130, while every value below
-        # theta_hat is still solved.
+        # The solve at 120 (above the upper bound) fails and stops the upper side
         with LoggingIntercept(level=logging.WARNING):
             prof, _, _, _ = pest.profile_likelihood(
                 "asymptote",
@@ -1514,21 +1479,18 @@ class TestRooneyBiegler(unittest.TestCase):
         pest = self._estimator()
         obj_hat, theta_hat = pest.theta_est()
         state = (pest.ef_instance, dict(pest.estimated_theta), pest.obj_value)
-        # The last grid value solved (asymptote = 30) is far from theta_hat.
         pest.profile_likelihood(
             "asymptote", grid=[12.0, 30.0], theta_hat=dict(theta_hat), obj_hat=obj_hat
         )
         self.assertIs(pest.ef_instance, state[0])
         self.assertEqual(pest.estimated_theta, state[1])
-        # cov_est reads only these, so it is unchanged by profiling.
         self.assertEqual(pest.obj_value, state[2])
 
     def test_profile_lower_objective_updates_baseline(self):
         pest = self._estimator()
         obj_hat, theta_hat = pest.theta_est()
         theta_hat = dict(theta_hat)
-        # The given obj_hat is too high, so the solve at theta_hat finds a
-        # lower objective.
+        # The given obj_hat is too high
         with LoggingIntercept(level=logging.WARNING) as LOG:
             prof, _, new_theta_hat, new_obj_hat = pest.profile_likelihood(
                 "asymptote",
@@ -1539,25 +1501,21 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertIn(
             f"profile_likelihood: a profile solve found a lower objective "
             f"({new_obj_hat}) than the baseline ({obj_hat + 1.0}) "
-            f"at theta = {new_theta_hat}, so it becomes the "
-            f"baseline and lr_stat is computed from it. The Estimator estimate "
-            f"is not updated; re-run theta_est from this theta to update it.",
+            f"at theta = {new_theta_hat}, which becomes the baseline. "
+            f"The Estimator estimate is not updated.",
             LOG.getvalue(),
         )
 
         self.assertAlmostEqual(new_obj_hat, obj_hat, places=6)
         for name, val in theta_hat.items():
             self.assertAlmostEqual(new_theta_hat[name], val, places=4)
-        # lr_stat is measured from the lowest objective, so it is not negative
         self.assertAlmostEqual(prof["lr_stat"].min(), 0.0, places=8)
-        # The Estimator keeps its estimate
         self.assertEqual(pest.obj_value, obj_hat)
 
     def test_profile_max_rebaseline_solves_again(self):
         pest = self._estimator(estimator_class=_InitRecordingEstimator)
         obj_hat, theta_hat = pest.theta_est()
-        # theta_hat["rate_constant"] is off, so the first side starts away
-        # from the baseline solution, and obj_hat is too high.
+        # theta_hat["rate_constant"] is off and obj_hat is too high
         bad_theta_hat = dict(theta_hat)
         bad_theta_hat["rate_constant"] = 1.0
         with LoggingIntercept(level=logging.WARNING) as LOG:
@@ -1569,14 +1527,13 @@ class TestRooneyBiegler(unittest.TestCase):
                 max_rebaseline=1,
             )
         self.assertIn(
-            "so it becomes the baseline and the profiles are solved again from it.",
+            "which becomes the baseline and the profiles are solved again.",
             LOG.getvalue(),
         )
-        self.assertNotIn("lr_stat is computed from it", LOG.getvalue())
+        self.assertNotIn("baseline. The Estimator", LOG.getvalue())
         self.assertAlmostEqual(new_obj_hat, obj_hat, places=6)
 
-        # Each of the 2 sweeps solves the 3 grid values; the second starts
-        # from the new baseline.
+        # 2 sweeps of 3 grid values each
         inits = pest.profile_theta_inits
         self.assertEqual(len(inits), 6)
         self.assertEqual(inits[0]["rate_constant"], 1.0)
@@ -1620,8 +1577,7 @@ class TestRooneyBiegler(unittest.TestCase):
         row = intervals.loc[("asymptote", 0.9)]
         self.assertEqual(row["theta_hat"], 19.0)
         self.assertEqual(row["threshold"], 3.0)
-        # The failed solve at 16 is skipped: lr_stat crosses 3.0 between 15
-        # (5.0) and 17 (2.0)
+        # The failed solve at 16 is skipped
         self.assertAlmostEqual(row["lower"], 17.0 - 2.0 / 3.0)
         self.assertTrue(row["lower_bounded"])
         # lr_stat stays below 3.0 above theta_hat
@@ -1698,8 +1654,7 @@ class TestRooneyBiegler(unittest.TestCase):
         ):
             pest.profile_likelihood("asymptote", grid={"theta_c": [1.0]})
 
-        # theta_est fails with one iteration, so the grid checks run before
-        # the baseline is computed
+        # theta_est fails here, so the grid checks run before the baseline
         pest = self._estimator(solver_options={"max_iter": 1})
         with self.assertRaisesRegex(
             TypeError, r"grid must be a sequence of numeric values or None\."
@@ -1720,8 +1675,7 @@ class TestRooneyBiegler(unittest.TestCase):
 
     def test_fixed_theta_values_fix_at_given_values(self):
         pest = self._estimator()
-        # No theta_vals: the asymptote must be fixed at 20 from
-        # fixed_theta_values, and the rate constant is re-estimated.
+        # No theta_vals: the asymptote is fixed at 20 from fixed_theta_values
         obj, theta, term = pest._Q_opt(fixed_theta_values={"asymptote": 20.0})
         self.assertEqual(str(term), str(pyo.TerminationCondition.optimal))
         self.assertEqual(theta["asymptote"], 20.0)
@@ -1730,7 +1684,7 @@ class TestRooneyBiegler(unittest.TestCase):
             _rooney_biegler_profiled_rate_constant(self.data, 20.0),
             places=5,
         )
-        # fixed_theta_values takes precedence over theta_vals.
+        # fixed_theta_values takes precedence over theta_vals
         model = pest._create_scenario_blocks(
             theta_vals={"asymptote": 15.0, "rate_constant": 0.5},
             fixed_theta_values={"asymptote": 20.0},

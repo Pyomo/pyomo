@@ -1447,11 +1447,8 @@ class Estimator:
             If True, fix the theta values in the model. If False, leave them free.
             Default is False.
         fixed_theta_values : dict, optional
-            Dictionary of values keyed by theta name for thetas to fix at those
-            values while the other thetas stay free (used by
-            profile_likelihood). These values take precedence over theta_vals.
-            Fixed thetas are not linked to the parent theta variables.
-            Default is None.
+            Values keyed by theta name of thetas to fix while the others stay
+            free (used by profile_likelihood). Default is None.
 
         Returns
         -------
@@ -1605,20 +1602,14 @@ class Estimator:
     def _copy_scenario_values(self, source, target):
         """
         Copy the free variable values of a solved extensive form model into a
-        new one with the same scenario blocks (used to warm start a profile
-        grid value from the previous one)
-
-        Fixed variables (data, experiment inputs, fixed thetas) keep the
-        target's values. The theta values of the source blocks are recorded
-        as the target's ``_parmest_experiment_theta``, since the copied states
-        are consistent with them.
+        new one built for the same experiments (warm start)
 
         Parameters
         ----------
         source : ConcreteModel
-            Solved extensive form model from _create_scenario_blocks.
+            Solved extensive form model.
         target : ConcreteModel
-            New extensive form model built for the same experiments.
+            New extensive form model for the same experiments.
         """
         theta_names = list(target._parmest_theta_names)
         for name in theta_names:
@@ -1899,18 +1890,14 @@ class Estimator:
             If True, return None values instead of raising if the solve is
             not optimal. Default is False.
         fixed_theta_values : dict, optional
-            Dictionary keyed by theta name of thetas to fix while the other
-            thetas are estimated (used by profile_likelihood); see
-            _create_scenario_blocks. If given, the solve is handled as with
-            multistart=True. Default is None.
+            Thetas to fix, keyed by theta name, while the others are
+            estimated (used by profile_likelihood). Default is None.
         initialize_states : bool, optional
             If True, initialize the scenario states at theta_vals first.
             Default is False.
         warm_start_model : ConcreteModel, optional
-            Solved extensive form model for the same experiments. Its free
-            variable values (states and thetas) are copied into the new model
-            before the initialization and solve (see _copy_scenario_values).
-            Default is None.
+            Solved extensive form model whose free variable values start the
+            new solve. Default is None.
 
         Returns
         -------
@@ -1923,8 +1910,7 @@ class Estimator:
             theta values. If the fixed-theta problem does not return a
             solution, obj_value is None.
 
-            If multistart is True or fixed_theta_values is given and the
-            solve is not optimal, obj_value is None.
+            If the solve is not optimal in these modes, obj_value is None.
         theta_estimates : dict or None
             Dictionary of theta values keyed by theta name.
 
@@ -1934,8 +1920,8 @@ class Estimator:
             If fix_theta is True, this contains the fixed theta values used in
             the model.
 
-            If multistart is True or fixed_theta_values is given and the
-            solve is not optimal, theta_estimates is None.
+            If the solve is not optimal in these modes, theta_estimates is
+            None.
         var_values : pd.DataFrame, optional
             DataFrame of variable values for the variables specified in
             return_values. Only returned when fix_theta and multistart are
@@ -1957,7 +1943,6 @@ class Estimator:
         )
         expanded_theta_names = list(model._parmest_theta_names)
 
-        # Start from a previous solution (e.g., the neighboring profile value)
         if warm_start_model is not None:
             self._copy_scenario_values(warm_start_model, model)
 
@@ -2811,8 +2796,8 @@ class Estimator:
 
     def _build_profile_grid(self, profiled_theta, grid, n_grid, model):
         """
-        Validate the grid values of one profiled theta, or build n_grid evenly
-        spaced values between its bounds in model if grid is None.
+        Validate the grid of one profiled theta, or build n_grid evenly spaced
+        values between its bounds if grid is None
         """
         if grid is not None and not isinstance(
             grid, (list, tuple, np.ndarray, pd.Series)
@@ -2835,8 +2820,8 @@ class Estimator:
 
     def _split_grid_at_center(self, grid_values, center):
         """
-        Split profile grid values at the value closest to center, for
-        continuation warm starts.
+        Split sorted grid values at the value closest to center into branches
+        that each move away from center
 
         Parameters
         ----------
@@ -2848,10 +2833,9 @@ class Estimator:
         Returns
         -------
         branches: list of list
-            Values from the closest grid value upward, then (if any) the values
-            below it in decreasing order, so each branch moves away from center.
+            Values from the closest grid value upward, then the values below
+            it in decreasing order (if any).
         """
-        # Grid values are rounded, so center may not be in the grid exactly
         pivot = min(grid_values, key=lambda v: abs(v - center))
         upper = [v for v in grid_values if v >= pivot]
         lower = [v for v in reversed(grid_values) if v < pivot]
@@ -2861,9 +2845,8 @@ class Estimator:
 
     def _profile_lr_stat(self, obj, obj_hat):
         """
-        Likelihood ratio statistic of profile objective values (see
-        profile_likelihood). Logs a warning and returns NaN where it is not
-        defined.
+        Likelihood ratio statistic of profile objective values, NaN where it is
+        not defined (see profile_likelihood)
         """
         obj = np.asarray(obj, dtype=float)
         if not isinstance(self.obj_function, ObjectiveType):
@@ -2873,36 +2856,24 @@ class Estimator:
             )
             return np.full(obj.shape, np.nan)
 
-        # The objective is half the weighted SSE averaged over the S
-        # experiments, so 2 * S * obj is the weighted SSE. With L2
-        # regularization the objective also holds half the penalty, so
-        # 2 * S * (obj - obj_hat) is the change in -2 log posterior for the
-        # Gaussian prior that the estimate uses: a profile posterior, whose
-        # intervals are credible intervals conditional on the prior.
+        # The objective is half the weighted SSE averaged over the experiments
         if self.obj_function == ObjectiveType.SSE_weighted:
             return 2.0 * len(self.exp_list) * (obj - obj_hat)
 
-        # SSE with L2: the penalty is weighed against residuals that are not
-        # scaled by the measurement error (as if sigma = 1), while profiling
-        # sigma out would need the penalty scaled by sigma^2. Neither a
-        # likelihood ratio nor a posterior ratio follows from obj.
         if self.regularization is not None:
             logger.warning(
-                "profile_likelihood: with the 'SSE' objective and "
-                "regularization, the prior is weighed against residuals that "
-                "are not scaled by the measurement error (as if sigma = 1), so "
-                "lr_stat is not defined and is set to NaN. Supply the "
-                "measurement errors and use 'SSE_weighted'."
+                "profile_likelihood: lr_stat is not defined for the 'SSE' "
+                "objective with regularization, which weighs the prior as if "
+                "sigma = 1, and is set to NaN. Use 'SSE_weighted' with "
+                "measurement errors."
             )
             return np.full(obj.shape, np.nan)
 
-        # SSE: the variance is profiled out, and the likelihood is unbounded
-        # at a perfect fit
+        # SSE: the variance is profiled out
         if obj_hat <= 0:
             logger.warning(
-                "profile_likelihood: the baseline objective is zero (a perfect "
-                "fit), so lr_stat is not defined for the 'SSE' objective and "
-                "is set to NaN."
+                "profile_likelihood: the baseline objective is zero, so "
+                "lr_stat is set to NaN."
             )
             return np.full(obj.shape, np.nan)
         # One residual per experiment output
@@ -2913,13 +2884,12 @@ class Estimator:
 
     def _profile_intervals(self, profiles, profiled_theta_list, theta_hat, thresholds):
         """
-        Profile confidence interval of each theta (see profile_likelihood).
+        Profile confidence interval of each theta (see profile_likelihood)
 
         Parameters
         ----------
         profiles: pd.DataFrame
-            Profiles indexed by profiled theta and value, with an lr_stat
-            column (NaN where the solve failed).
+            Profiles indexed by profiled theta and value, with an lr_stat column.
         profiled_theta_list: list of str
             Names of the profiled thetas.
         theta_hat: dict
@@ -2930,30 +2900,27 @@ class Estimator:
         Returns
         -------
         intervals: pd.DataFrame
-            One row per profiled theta and alpha (see profile_likelihood).
+            One row per profiled theta and alpha.
         """
         rows = []
         for pname in profiled_theta_list:
             prof = profiles.loc[pname]
-            # Failed solves (and undefined lr_stat) have no value to compare
+            # Failed solves and undefined lr_stat have nothing to compare
             prof = prof[prof["lr_stat"].notna()]
             values = prof.index.to_numpy(dtype=float)
             lr = prof["lr_stat"].to_numpy(dtype=float)
             for alpha, threshold in thresholds.items():
                 bounds = {"lower": np.nan, "upper": np.nan}
                 if len(values) > 0:
-                    # Walk outward from the grid value closest to theta_hat
-                    # until lr_stat reaches the threshold
+                    # Walk outward from the value closest to theta_hat
                     center = int(np.argmin(np.abs(values - theta_hat[pname])))
-                    # If theta_hat is not inside the region, there is no
-                    # interval around it
                     if lr[center] < threshold:
                         for side, step in (("lower", -1), ("upper", 1)):
                             inside = center
                             while 0 <= inside + step < len(values):
                                 outside = inside + step
                                 if lr[outside] >= threshold:
-                                    # Linear interpolation of the crossing
+                                    # Interpolate the threshold crossing
                                     slope = (values[outside] - values[inside]) / (
                                         lr[outside] - lr[inside]
                                     )
@@ -2988,30 +2955,25 @@ class Estimator:
         initialize_states=True,
     ):
         """
-        Solve every grid value of each profiled theta (see profile_likelihood),
-        with grids keyed by profiled theta name.
+        Solve every grid value of each profiled theta (see profile_likelihood)
 
         Returns
         -------
         rows: list of dict
             One row of the profiles DataFrame per grid value solved.
         best_obj: float or None
-            Lowest objective value of the successful solves (None if every
-            solve failed).
+            Lowest objective of the successful solves (None if all failed).
         best_theta: dict or None
-            Estimated value of every theta at best_obj.
+            Estimated thetas at best_obj.
         """
         rows = []
         best_obj = None
         best_theta = None
         for pname in profiled_theta_list:
-            # The theta_hat value is always solved, so each profile includes
-            # the baseline; np.unique also sorts
+            # Always include theta_hat; np.unique also sorts
             grid_values = np.append(grids[pname], theta_hat[pname])
             grid_values = np.unique(np.round(grid_values, decimals=14)).tolist()
 
-            # "neighbor" solves each side outward from theta_hat, so every
-            # solve starts close to the previous solution
             if warmstart == "neighbor":
                 branches = self._split_grid_at_center(
                     grid_values, center=theta_hat[pname]
@@ -3019,9 +2981,7 @@ class Estimator:
             else:
                 branches = [grid_values]
 
-            # Solution at the first value solved (closest to theta_hat),
-            # used to start the second side. With "neighbor", the solved model
-            # is kept too, so the next value starts from its states as well
+            # Solution at the first value solved starts the second side
             center_theta = theta_hat
             center_model = None
             center_value = branches[0][0]
@@ -3031,8 +2991,7 @@ class Estimator:
                 consecutive_failures = 0
 
                 for value in branch:
-                    # Start the other thetas from the previous solution, with
-                    # the profiled theta at this grid value
+                    # Start from the previous solution
                     init_theta = dict(previous_theta)
                     init_theta[pname] = value
 
@@ -3059,7 +3018,7 @@ class Estimator:
                             if value == center_value:
                                 center_theta = theta_conv
                                 center_model = self.ef_instance
-                        # Track the lowest objective to check the baseline
+                        # Lowest objective, to check the baseline
                         if best_obj is None or obj_val < best_obj:
                             best_obj = obj_val
                             best_theta = dict(theta_conv)
@@ -3083,8 +3042,7 @@ class Estimator:
                                 row[f"converged_{tname}"] = tval
                     rows.append(row)
 
-                    # Stop this side of the profile (the other side is
-                    # still solved)
+                    # Stop this side only
                     if (
                         max_consecutive_failures is not None
                         and consecutive_failures >= max_consecutive_failures
@@ -3109,20 +3067,17 @@ class Estimator:
         initialize_states=True,
     ):
         """
-        Profile likelihood for one or more thetas, fixing each profiled theta
-        at a grid of values and re-estimating the other thetas
+        Profile likelihood for one or more thetas: fix each profiled theta at
+        a grid of values and re-estimate the other thetas
 
-        Each grid value is solved as in theta_est. If a solve finds a lower
-        objective than obj_hat, a warning is logged and that solution becomes
-        the baseline. The Estimator keeps the estimate it held before the call
-        (or the baseline estimate, if it is computed here), even if a lower
-        objective is found.
+        The thetas need finite bounds. If a solve finds a lower objective than
+        obj_hat, a warning is logged and that solution becomes the baseline.
+        The Estimator keeps the estimate it held before the call.
 
         Parameters
         ----------
         profiled_theta: str or list of str
-            Name(s) of the theta(s) to profile, as returned by theta_est. Each
-            theta is profiled separately.
+            Name(s) of the theta(s) to profile. Each is profiled separately.
         alphas: list of float, optional
             Confidence levels (between 0 and 1) of the profile confidence
             intervals. Default is None ([0.95]).
@@ -3132,12 +3087,11 @@ class Estimator:
             spaced values between the theta bounds are used. The theta_hat
             value is always added. Default is None.
         n_grid: int, optional
-            Number of grid values (at least 2) for a grid built from the theta
+            Number of grid values (at least 2) when built from the theta
             bounds. Default is 21.
         theta_hat: dict, optional
             Estimated theta values keyed by theta name. If theta_hat or obj_hat
-            is None, both are computed with theta_est (or
-            theta_est_multistart). Default is None.
+            is None, both are computed with theta_est. Default is None.
         obj_hat: float, optional
             Objective value at theta_hat. Default is None.
         use_multistart_for_baseline: bool, optional
@@ -3146,12 +3100,10 @@ class Estimator:
         baseline_multistart_kwargs: dict, optional
             Keyword arguments for theta_est_multistart. Default is None.
         warmstart: str, optional
-            "neighbor" solves the grid values outward from theta_hat, upward
-            then downward, each starting from the last successful solution on
-            that side (its theta values and all its other variable values,
-            e.g., the states). "none" solves them in increasing order, each
-            starting from theta_hat and the Experiment's initialization.
-            Default is "neighbor".
+            "neighbor" solves the grid values outward from theta_hat, each
+            starting from the last successful solution; "none" solves them in
+            increasing order, each starting from theta_hat. Default is
+            "neighbor".
         max_consecutive_failures: int, optional
             Stop a side of theta_hat ("neighbor") or a theta ("none") after
             this many consecutive failed solves. Default is None (no limit).
@@ -3161,41 +3113,36 @@ class Estimator:
             Default is True.
         max_rebaseline: int, optional
             Maximum number of times the profiles are solved again from a new
-            baseline, when a lower objective is found. Default is 0 (the
-            baseline is updated, but the profiles are not solved again).
+            baseline when a lower objective is found. Default is 0.
         initialize_states: bool, optional
-            If True, before each grid value is solved, every experiment is
-            solved with all thetas fixed at the starting values (the profiled
-            theta at the grid value), so the states are consistent with them
-            (see theta_est_multistart). With "neighbor" this starts from the
-            previous solution, so the step is small. Default is True.
+            If True, initialize the states consistently with the starting
+            thetas before each solve. Default is True.
 
         Returns
         -------
         profiles: pd.DataFrame
-            One row per grid value solved, indexed by ``profiled_theta`` and
-            ``theta_value``, with columns ``obj`` (NaN if the solve failed),
-            ``status`` (termination condition or exception message),
-            ``success``, ``solve_time`` (seconds), ``lr_stat``, one column per
-            alpha (True if lr_stat is below the threshold) and, if
-            return_theta_paths is True, ``starting_<theta>`` and
-            ``converged_<theta>`` columns. For S
-            experiments with N residuals, lr_stat is 2 * S * (obj - obj_hat)
-            for "SSE_weighted" and N * log(obj / obj_hat) for "SSE" (variance
-            profiled out); it is NaN for other objectives, for "SSE" with
-            regularization, or for "SSE" when obj_hat is 0. With
-            "SSE_weighted" and L2 regularization, lr_stat is twice the change
-            in the negative log posterior for the prior that the estimate
-            uses (a profile posterior), so the intervals are credible
-            intervals conditional on that prior, not confidence intervals.
+            One row per grid value, indexed by ``profiled_theta`` and
+            ``theta_value``, with columns:
+
+            - ``obj``: objective value (NaN if the solve failed)
+            - ``status``: termination condition or exception message
+            - ``success``: whether the solve was optimal
+            - ``solve_time``: seconds
+            - ``lr_stat``: likelihood ratio statistic
+            - one column per alpha: True if lr_stat is below the threshold
+            - ``starting_<theta>``, ``converged_<theta>``: starting and
+              estimated value of every theta (if return_theta_paths is True)
+
+            lr_stat is 2 * S * (obj - obj_hat) for "SSE_weighted" (S
+            experiments) and N * log(obj / obj_hat) for "SSE" (N residuals);
+            it is NaN for custom objectives, for "SSE" with regularization,
+            and for "SSE" when obj_hat is 0. With "SSE_weighted" and L2
+            regularization it is a profile posterior.
         intervals: pd.DataFrame
-            Profile confidence interval of each theta, indexed by
-            ``profiled_theta`` and ``alpha``, with columns ``theta_hat``,
-            ``lower``, ``upper``, ``threshold`` (chi-square with 1 degree of
-            freedom), ``lower_bounded`` and ``upper_bounded``. The bounds are
-            linearly interpolated where lr_stat crosses the threshold on each
-            side of theta_hat. If it does not cross within the grid, the
-            bound is NaN and the bounded column is False.
+            Indexed by ``profiled_theta`` and ``alpha``, with columns
+            ``theta_hat``, ``lower``, ``upper``, ``threshold``,
+            ``lower_bounded`` and ``upper_bounded``. A bound that the grid
+            does not cross is NaN and its bounded column is False.
         theta_hat: dict
             Baseline theta values (updated if a lower objective is found).
         obj_hat: float
@@ -3251,7 +3198,7 @@ class Estimator:
         if max_rebaseline < 0:
             raise ValueError("max_rebaseline must be non-negative.")
 
-        # Check the names against the model, before any solve
+        # Validate names and grids before any solve
         parmest_model = self._create_parmest_model(0)
         theta_names, _ = self._expanded_theta_info(parmest_model)
         unknown_requested = set(profiled_theta_list).difference(theta_names)
@@ -3267,8 +3214,6 @@ class Estimator:
                     f"grid key(s) {sorted(unknown_grid)} are not profiled "
                     f"thetas: {profiled_theta_list}."
                 )
-        # Check the grids before the baseline, so bad input fails before any
-        # solve
         grids = {}
         for pname in profiled_theta_list:
             if isinstance(grid, dict):
@@ -3279,7 +3224,6 @@ class Estimator:
                 profiled_theta=pname, grid=grid_spec, n_grid=n_grid, model=parmest_model
             )
 
-        # lr_stat and the warm starts are measured from the baseline
         if theta_hat is None or obj_hat is None:
             if use_multistart_for_baseline:
                 if baseline_multistart_kwargs is None:
@@ -3294,7 +3238,6 @@ class Estimator:
             else:
                 obj_hat, theta_hat = self.theta_est()
 
-        # Every theta needs a baseline value to start the profile solves
         theta_hat_df = self._normalize_theta_dataframe(
             pd.DataFrame([theta_hat]), model=parmest_model
         )
@@ -3303,12 +3246,9 @@ class Estimator:
 
         n_rebaseline = 0
 
-        # Profile solves overwrite the estimate; restore it afterwards (e.g.,
-        # for cov_est)
+        # Profile solves overwrite the estimate; restore it afterwards
         prior_state = self._save_estimation_state()
         try:
-            # Solve the profiles; a lower objective becomes the baseline, and
-            # the profiles are solved again up to max_rebaseline times
             while True:
                 rows, best_obj, best_theta = self._profile_sweep(
                     profiled_theta_list=profiled_theta_list,
@@ -3319,8 +3259,7 @@ class Estimator:
                     return_theta_paths=return_theta_paths,
                     initialize_states=initialize_states,
                 )
-                # Relative tolerance, so solver noise does not count as a
-                # lower objective
+                # Relative tolerance, so solver noise is not a lower objective
                 if best_obj is None or best_obj >= obj_hat - 1e-8 * max(
                     1.0, abs(obj_hat)
                 ):
@@ -3328,15 +3267,14 @@ class Estimator:
 
                 solve_again = n_rebaseline < max_rebaseline
                 if solve_again:
-                    action = "the profiles are solved again from it"
+                    action = " and the profiles are solved again"
                 else:
-                    action = "lr_stat is computed from it"
+                    action = ""
                 logger.warning(
                     f"profile_likelihood: a profile solve found a lower "
                     f"objective ({best_obj}) than the baseline ({obj_hat}) at "
-                    f"theta = {best_theta}, so it becomes the baseline and "
-                    f"{action}. The Estimator estimate is not updated; re-run "
-                    f"theta_est from this theta to update it."
+                    f"theta = {best_theta}, which becomes the baseline{action}. "
+                    f"The Estimator estimate is not updated."
                 )
                 theta_hat = best_theta
                 obj_hat = best_obj
@@ -3346,12 +3284,10 @@ class Estimator:
         finally:
             self._restore_estimation_state(prior_state)
 
-        # Every grid has at least the theta_hat value, so rows is not empty
         profiles = pd.DataFrame(rows)
         profiles = profiles.set_index(["profiled_theta", "theta_value"])
         profiles = profiles.sort_index(kind="stable")
-        # lr_stat uses the final baseline; it and the alpha columns go after
-        # solve_time, before the theta columns
+        # lr_stat and alpha columns go after solve_time
         position = profiles.columns.get_loc("solve_time") + 1
         lr_stat = self._profile_lr_stat(profiles["obj"], obj_hat)
         profiles.insert(position, "lr_stat", lr_stat)

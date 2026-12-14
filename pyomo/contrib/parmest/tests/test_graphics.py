@@ -78,7 +78,6 @@ class TestGraphics(unittest.TestCase):
         ax = axes[0, 0]
         # The failed solve is marked on the x-axis
         self.assertEqual(ax.collections[0].get_offsets()[:, 0].tolist(), [1.2])
-        # Profile line and threshold line
         self.assertEqual(len(ax.lines), 2)
         self.assertEqual(ax.lines[1].get_ydata()[0], 3.84)
 
@@ -96,8 +95,7 @@ class TestGraphics(unittest.TestCase):
             }
         ).set_index(["profiled_theta", "theta_value"])
         fig, axes = graphics.profile_likelihood_plot(profile)
-        # The x-axis label of the first subplot is above the title of the
-        # second, so they do not overlap
+        # Axis labels do not overlap the next title
         fig.canvas.draw()
         renderer = fig.canvas.get_renderer()
         xlabel = axes[0, 0].xaxis.label.get_window_extent(renderer)
