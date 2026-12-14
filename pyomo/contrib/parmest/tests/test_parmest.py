@@ -1734,9 +1734,7 @@ class TestRegularizationCore(unittest.TestCase):
             regularization_weight=1.0,
         )
 
-        # Zero residuals, so the objective is the prior alone, counted once
-        # and averaged over 2 experiments: 0.5 * 2 / 2 = 0.5 (1.0 if counted
-        # per experiment)
+        # zero residuals: the prior alone, counted once, averaged over 2 experiments
         obj_val = self._obj_at_theta(pest, 0.0, 1.0)
         self.assertAlmostEqual(obj_val, 0.5)
 
@@ -1769,9 +1767,8 @@ class TestRegularizationCore(unittest.TestCase):
             columns=["theta0", "theta1"],
         )
         message = (
-            "Estimator: with obj_function='SSE' and regularization='L2', the "
-            "prior is weighed against residuals that are not scaled by the "
-            "measurement error, as if sigma = 1"
+            "Estimator: with obj_function='SSE' and regularization='L2', SSE "
+            "weighs the prior as if sigma = 1"
         )
 
         with LoggingIntercept(level=logging.WARNING) as LOG:
@@ -1780,8 +1777,7 @@ class TestRegularizationCore(unittest.TestCase):
             )
         self.assertIn(message, LOG.getvalue())
 
-        # SSE_weighted scales the residuals, so the prior is a precision in
-        # the units of theta and no warning is logged
+        # no warning with SSE_weighted
         with LoggingIntercept(level=logging.WARNING) as LOG:
             parmest.Estimator(
                 exp_list,
@@ -2214,12 +2210,7 @@ class TestRegularizationCore(unittest.TestCase):
 
 
 class LinearGaussianExperiment(Experiment):
-    """
-    Linear-Gaussian experiment y_i = theta0 + theta1 * x_i + e_i, with known
-    measurement error standard deviation sigma. One experiment can hold any
-    number of data points, so the same data can be split into different
-    numbers of experiments.
-    """
+    """Linear-Gaussian experiment y_i = theta0 + theta1 * x_i with known sigma"""
 
     def __init__(self, x, y, sigma, theta_init=(1.0, 1.0)):
         self.x_data = [float(v) for v in x]
@@ -2270,16 +2261,7 @@ def _k_aug_available():
 )
 @unittest.skipUnless(ipopt_available, "Test requires ipopt")
 class TestRegularizationMultipleExperiments(unittest.TestCase):
-    """
-    The L2 prior must count once, whatever the number of experiments S.
-    For the linear-Gaussian model with the SSE_weighted objective, the
-    estimate and covariance must equal the closed-form Gaussian posterior
-
-        V = (X^T X / sigma^2 + w M0)^-1
-        theta_hat = V (X^T y / sigma^2 + w M0 theta_ref)
-
-    for every covariance method.
-    """
+    """The L2 prior counts once for any number of experiments"""
 
     theta_names = ["theta0", "theta1"]
     x = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
@@ -2295,7 +2277,6 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
     weight = 0.5
 
     def _exp_list(self, n_split):
-        # Split the same data into n_split experiments of equal size
         chunks = np.array_split(np.arange(len(self.x)), n_split)
         return [
             LinearGaussianExperiment(
@@ -2315,7 +2296,7 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
         )
 
     def _closed_form(self, idx=None, weight=None):
-        # Gaussian posterior of the data points in idx (all data by default)
+        # closed-form Gaussian posterior of the data points in idx
         w = self.weight if weight is None else weight
         idx = range(len(self.x)) if idx is None else idx
         X = np.array([[1.0, self.x[i]] for i in idx])
@@ -2334,7 +2315,6 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
         return cov.loc[self.theta_names, self.theta_names].values
 
     def test_linear_gaussian_closed_form_posterior(self):
-        # Every split of the same data gives the closed-form posterior
         theta_expected, V_expected = self._closed_form()
         for n_split in [1, 2, 3, 6]:
             pest = self._estimator(self._exp_list(n_split))
@@ -2347,7 +2327,6 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
                 self._cov_array(cov), V_expected, rtol=1e-5, atol=1e-10
             )
 
-            # Objective: (1/S) * [WSSE + (w/2) (theta - theta_ref)^T M0 (...)]
             X = np.column_stack([np.ones(len(self.x)), self.x])
             r = (np.array(self.y) - X @ theta_expected) / self.sigma
             delta = theta_expected - self._theta_array(self.theta_ref)
@@ -2359,7 +2338,6 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
 
     @unittest.skipUnless(pynumero_ASL_available, "test requires libpynumero_ASL")
     def test_reduced_hessian_matches_closed_form_posterior(self):
-        # A prior counted per experiment would give (sum_k M_k + S w M0)^-1
         _, V_expected = self._closed_form()
         for n_split in [1, 2, 3]:
             pest = self._estimator(self._exp_list(n_split))
@@ -2384,7 +2362,6 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
         )
 
     def test_leaveNout_uses_prior_once_per_subset(self):
-        # Each leave-one-out subset of S - 1 experiments uses the prior once
         exp_list = self._exp_list(3)
         chunks = np.array_split(np.arange(len(self.x)), 3)
         pest = self._estimator(exp_list)
@@ -2399,7 +2376,7 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
             )
 
     def test_single_experiment_unchanged(self):
-        # With one experiment the result equals L2_regularized_objective's
+        # matches L2_regularized_objective
         for obj_name, obj_function in [
             ("SSE_weighted", parmest.SSE_weighted),
             ("SSE", parmest.SSE),
@@ -2425,9 +2402,7 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
             self.assertAlmostEqual(theta["theta1"], pyo.value(m.theta1), places=6)
 
     def test_sse_matches_closed_form_map(self):
-        # The SSE estimate is (X^T X + w M0)^-1 (X^T y + w M0 theta_ref) for
-        # every split. A prior counted per experiment, or without the 1/2 of
-        # SSE, gives a different estimate.
+        # SSE estimate (X^T X + w M0)^-1 (X^T y + w M0 theta_ref) for every split
         X = np.column_stack([np.ones(len(self.x)), self.x])
         y = np.array(self.y)
         M0 = self.prior_fim.loc[self.theta_names, self.theta_names].values
@@ -2443,7 +2418,7 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
             )
 
     def test_objective_at_theta_counts_prior_once(self):
-        # At a fixed theta, the objective is (1/S) [WSSE + (w/2) delta^T M0 delta]
+        # at fixed theta: (1/S) [WSSE + (w/2) delta^T M0 delta]
         theta = {"theta0": 1.0, "theta1": 1.0}
         X = np.column_stack([np.ones(len(self.x)), self.x])
         r = (np.array(self.y) - X @ self._theta_array(theta)) / self.sigma
