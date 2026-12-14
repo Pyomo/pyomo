@@ -2080,20 +2080,15 @@ class Estimator:
             for i in range(num_samples):
                 attempts = 0
                 unique_samples = 0  # check for duplicates in each sample
-                duplicate = False  # check for duplicates between samples
-                while (unique_samples <= len(self._return_theta_names())) and (
-                    not duplicate
-                ):
+                while unique_samples <= len(self._return_theta_names()):
                     sample = rng.choice(
                         scenario_numbers, samplesize, replace=replacement
                     )
                     sample = np.sort(sample).tolist()
                     unique_samples = len(np.unique(sample))
-                    if sample in samplelist:
-                        duplicate = True
 
                     attempts += 1
-                    if attempts > num_samples:  # arbitrary timeout limit
+                    if attempts > 1000:  # arbitrary timeout limit
                         raise RuntimeError(
                             "Internal error: timeout constructing "
                             "a sample, the dim of theta may be too "

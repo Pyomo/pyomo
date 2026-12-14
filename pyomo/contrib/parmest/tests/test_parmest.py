@@ -2278,6 +2278,17 @@ class TestParmestBlockEF(unittest.TestCase):
         self.assertEqual(pest.obj_probability_constant, len(observations))
         self.assertEqual(pest.estimated_theta, full_fit)
 
+    def test_bootstrap_sample_list_small_training_set(self):
+        # With one theta, a sample of two training experiments is redrawn
+        # until it contains both, which takes more than two draws for some
+        # seeds.
+        pest = _build_estimator([(0.0, y) for y in [1.0, 3.0, 9.0]])
+        for seed in range(20):
+            samples = pest._get_sample_list(
+                2, 2, population=[0, 1], rng=np.random.RandomState(seed)
+            )
+            self.assertEqual([sample for _, sample in samples], [[0, 1], [0, 1]])
+
     @unittest.skipUnless(ipopt_available, "Test requires ipopt")
     def test_leave_n_out_bootstrap_advances_seed(self):
         # Compare the first training draw of each split to an independently
