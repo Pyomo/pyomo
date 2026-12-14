@@ -2396,10 +2396,7 @@ class TestParmestBlockEF(unittest.TestCase):
     "Cannot test parmest: required dependencies are missing",
 )
 class TestEstimatorSolver(unittest.TestCase):
-    """The Estimator's solver argument, which follows Pyomo.DoE: the
-    Estimator's solver (default ipopt_v2) is used by every method, and
-    theta_est and cov_est can be given another solver name or object for one
-    call"""
+    """The Estimator's solver argument and per-call overrides"""
 
     def setUp(self):
         self.exp_list = [
@@ -2415,8 +2412,7 @@ class TestEstimatorSolver(unittest.TestCase):
         self.assertEqual(pest.solver.options["max_iter"], 50)
 
     def test_solver_object_with_solver_options_raises(self):
-        # solver_options are only for solver names; options for a solver
-        # object are set on the object
+        # solver_options are only for solver names
         solver = pyo.SolverFactory("ipopt")
         with self.assertRaisesRegex(
             ValueError, "solver_options can only be used with a solver name"
@@ -2457,8 +2453,7 @@ class TestEstimatorSolver(unittest.TestCase):
 
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
     def test_solver_object_options_reach_estimation(self):
-        # With max_iter = 0, ipopt stops before converging, so the estimation
-        # raises; this shows the given solver (and its options) is used
+        # max_iter = 0 makes the estimation raise, so the given solver is used
         solver = pyo.SolverFactory("ipopt")
         solver.options["max_iter"] = 0
         pest = parmest.Estimator(self.exp_list, obj_function="SSE", solver=solver)
@@ -2468,9 +2463,7 @@ class TestEstimatorSolver(unittest.TestCase):
 
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
     def test_theta_est_default_and_ef_ipopt_use_estimator_solver(self):
-        # theta_est's default (None) uses the Estimator's solver. "ef_ipopt"
-        # is a deprecated alias for None, so it also uses the Estimator's
-        # solver and logs a deprecation warning.
+        # "ef_ipopt" is a deprecated alias for None
         solver = pyo.SolverFactory("ipopt")
         solver.options["max_iter"] = 0
         pest = parmest.Estimator(self.exp_list, obj_function="SSE", solver=solver)
@@ -2485,7 +2478,6 @@ class TestEstimatorSolver(unittest.TestCase):
 
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
     def test_theta_est_ef_ipopt_matches_default(self):
-        # "ef_ipopt" gives the same estimate as the default (ipopt_v2)
         pest = parmest.Estimator(self.exp_list, obj_function="SSE")
         obj_default, theta_default = pest.theta_est()
         log = StringIO()
@@ -2500,7 +2492,6 @@ class TestEstimatorSolver(unittest.TestCase):
         pest = parmest.Estimator(self.exp_list, obj_function="SSE")
         _, theta_default = pest.theta_est()
 
-        # A solver passed to theta_est is used for that call only
         solver = pyo.SolverFactory("ipopt")
         solver.options["max_iter"] = 0
         with self.assertRaisesRegex(RuntimeError, "maxIterations"):
@@ -2516,7 +2507,6 @@ class TestEstimatorSolver(unittest.TestCase):
         )
         _, theta_default = pest.theta_est()
 
-        # A solver name is created for this call, with solver_options
         _, theta = pest.theta_est(solver="ipopt")
         self.assertAlmostEqual(theta["theta"], theta_default["theta"], places=8)
 
@@ -2526,9 +2516,7 @@ class TestEstimatorSolver(unittest.TestCase):
 
     @parameterized.expand([("ipopt",), ("bonmin",), ("couenne",)])
     def test_nonlinear_solvers_match_default(self, solver_name):
-        # Other nonlinear solvers from SolverFactory should give the same
-        # estimate, covariance and objective values as the default (ipopt_v2)
-        # on this linear model
+        # other solvers give the same results as ipopt_v2 on this linear model
         if not ipopt_available:
             self.skipTest("The 'ipopt' solver is not available")
         if not pyo.SolverFactory(solver_name).available(exception_flag=False):
@@ -2559,8 +2547,7 @@ class TestEstimatorSolver(unittest.TestCase):
             pest.cov_est(solver="ef_ipopt")
 
     def test_contrib_solver_with_solver_options_raises(self):
-        # As for legacy solver objects, options for a pyomo.contrib.solver
-        # solver are set on the solver object, not with solver_options
+        # solver_options are only for solver names
         solver = ContribSolverFactory("ipopt")
         with self.assertRaisesRegex(
             ValueError, "solver_options can only be used with a solver name"
@@ -2584,8 +2571,7 @@ class TestEstimatorSolver(unittest.TestCase):
         pest = parmest.Estimator(self.exp_list, obj_function="SSE", solver=solver)
         pest.theta_est()
 
-        # The covariance re-solve uses the Estimator's solver by default, so
-        # limiting its iterations makes the re-solve fail
+        # limiting iterations makes the covariance re-solve fail
         solver.options["max_iter"] = 0
         with self.assertRaisesRegex(RuntimeError, "maxIterations"):
             pest.cov_est()
@@ -2603,9 +2589,7 @@ class TestEstimatorSolver(unittest.TestCase):
     @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
     @unittest.skipIf(not pynumero_ASL_available, "pynumero_ASL is not available")
     def test_cov_est_reduced_hessian_uses_ipopt_solver_options(self):
-        # The reduced hessian is computed with its own ipopt, which gets the
-        # options of the Estimator's ipopt solver; ipopt lists the options it
-        # was given when print_user_options is set
+        # reduced_hessian passes the solver's options on to ipopt
         solver = pyo.SolverFactory("ipopt")
         solver.options["print_user_options"] = "yes"
         pest = parmest.Estimator(
@@ -2626,8 +2610,7 @@ class TestEstimatorSolver(unittest.TestCase):
         pest.theta_est()
         cov_default = pest.cov_est(method="reduced_hessian")
 
-        # Another solver cannot compute the reduced hessian, so ipopt is used
-        # with solver_options, and a warning says so
+        # another solver falls back to ipopt with solver_options and warns
         with self.assertLogs("pyomo.contrib.parmest.parmest", level="WARNING") as log:
             cov = pest.cov_est(
                 method="reduced_hessian", solver=pyo.SolverFactory("glpk")
@@ -3735,9 +3718,7 @@ class TestSquareInitialization_RooneyBiegler_Deprecated(unittest.TestCase):
 )
 @unittest.skipIf(not ipopt_available, "The 'ipopt' solver is not available")
 class TestContribSolver(unittest.TestCase):
-    """Solvers from pyomo.contrib.solver, which return the new Results
-    object, give the same results as the default solver (ipopt_v2, the same
-    Ipopt interface wrapped in the legacy pyomo.opt interface)"""
+    """pyomo.contrib.solver solvers give the same results as ipopt_v2"""
 
     def setUp(self):
         from pyomo.contrib.parmest.examples.rooney_biegler.rooney_biegler import (
@@ -3786,8 +3767,7 @@ class TestContribSolver(unittest.TestCase):
 
     @unittest.skipIf(not pynumero_ASL_available, "pynumero_ASL is not available")
     def test_contrib_ipopt_options_reach_reduced_hessian(self):
-        # The reduced hessian is computed with its own ipopt, which gets the
-        # options of a pyomo.contrib.solver Ipopt solver
+        # reduced_hessian passes the solver's options on to ipopt
         solver = ContribSolverFactory("ipopt")
         solver.config.solver_options["print_user_options"] = "yes"
         pest = parmest.Estimator(
@@ -3799,8 +3779,7 @@ class TestContribSolver(unittest.TestCase):
         self.assertIn("print_user_options", output.getvalue())
 
     def test_contrib_solver_for_one_call(self):
-        # A pyomo.contrib.solver solver given to theta_est is used for that
-        # call only; a non-optimal result raises as for legacy solvers
+        # a non-optimal result raises as for legacy solvers
         pest = parmest.Estimator(self.exp_list, obj_function="SSE")
         solver = ContribSolverFactory("ipopt")
         solver.config.solver_options["max_iter"] = 0
@@ -3812,9 +3791,7 @@ class TestContribSolver(unittest.TestCase):
         self.assertEqual(dict(solver.config.solver_options), {"max_iter": 0})
 
     def test_contrib_solver_iteration_limit_matches_default(self):
-        # At an iteration limit, objective_at_theta drops the same rows for
-        # the default solver (ipopt_v2) and the pyomo.contrib.solver Ipopt,
-        # which share one Ipopt interface
+        # at an iteration limit, both solvers drop the same rows
         solver_default = pyo.SolverFactory("ipopt_v2")
         solver_default.options["max_iter"] = 0
         solver_contrib = ContribSolverFactory("ipopt")
