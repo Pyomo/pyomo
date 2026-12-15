@@ -1817,6 +1817,17 @@ class TestRegularizationCore(unittest.TestCase):
         with pytest.raises(ValueError, match="prior_FIM must be provided"):
             parmest.Estimator(exp_list, obj_function="SSE", regularization="L2")
 
+    def test_l2_regularization_requires_obj_function(self):
+        exp_list = [self.LinearExperiment(1.0, 1.0)]
+        prior_fim = pd.DataFrame(
+            [[1.0, 0.0], [0.0, 1.0]],
+            index=["theta0", "theta1"],
+            columns=["theta0", "theta1"],
+        )
+
+        with pytest.raises(ValueError, match="obj_function must be provided"):
+            parmest.Estimator(exp_list, regularization="L2", prior_FIM=prior_fim)
+
     def test_l2_with_sse_warns_sigma_one(self):
         exp_list = [self.LinearExperiment(1.0, 1.0)]
         prior_fim = pd.DataFrame(

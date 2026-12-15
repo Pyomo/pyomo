@@ -205,23 +205,29 @@ def _validate_prior_FIM(prior_FIM, require_psd=True):
             raise ValueError("prior_FIM must be positive semi-definite.")
 
 
-def _calculate_L2_penalty(model, prior_FIM, theta_ref=None, theta_vars=None):
+def _calculate_L2_penalty(
+    model, prior_FIM, theta_ref=None, regularization_weight=1.0, obj_function=SSE
+):
     """
-    Calculates (theta - theta_ref)^T * prior_FIM * (theta - theta_ref)
+    Calculates regularization_weight*(theta - theta_ref)^T * prior_FIM * (theta - theta_ref)
     using label-based alignment for safety and subsets for efficiency.
 
     Parameters
     ----------
-    model : ConcreteModel
-        Annotated Pyomo model
+    model : ConcreteModel or Block
+        Annotated Pyomo model, or a scenario block holding one
     prior_FIM : pd.DataFrame
         Prior Fisher Information Matrix from previous experimental design
     theta_ref: dict, optional
         Reference parameter values used in regularization.
         If None, defaults to the current parameter values in the model.
-    theta_vars: dict, optional
-        Parameter name to the variable used for theta in the quadratic form.
-        If None, the unknown parameters of ``model`` are used.
+    regularization_weight: float, optional
+        Weighting factor for the regularization term. Default is 1.0.
+    obj_function: callable, optional
+        Objective function the penalty is added to. For `SSE` and
+        `SSE_weighted`, which include a 1/2, the penalty is halved too.
+        Default is `SSE`.
+
     Returns
     -------
     expr : Pyomo expression
@@ -229,9 +235,14 @@ def _calculate_L2_penalty(model, prior_FIM, theta_ref=None, theta_vars=None):
     """
     _validate_prior_FIM(prior_FIM, require_psd=True)
 
-    # Get current model parameters
-    param_data_objects, current_param_names, _ = expanded_unknown_parameters(model)
-    param_map = {p.name: p for p in param_data_objects}
+    # Get current model parameters, named relative to model so that a
+    # scenario block matches the prior_FIM labels
+    param_data_objects, _, _ = expanded_unknown_parameters(model)
+    param_map = {
+        p.getname(fully_qualified=True, relative_to=model): p
+        for p in param_data_objects
+    }
+    current_param_names = list(param_map)
 
     # Confirm all matching parameters in both prior_FIM index and columns
     common_params = [p for p in current_param_names if p in prior_FIM.columns]
@@ -278,39 +289,19 @@ def _calculate_L2_penalty(model, prior_FIM, theta_ref=None, theta_vars=None):
 
     # Construct the Quadratic Form (The L2 term)
     # Create the (theta - theta_ref) vector, ensuring alignment by parameter name
-    var_map = param_map if theta_vars is None else theta_vars
     delta_params = np.array(
-        [var_map[p] - theta_ref[p] for p in common_params]
+        [param_map[p] - theta_ref[p] for p in common_params]
     )  # (theta - theta_ref) vector
 
     # Compute the quadratic form: delta^T * FIM * delta
     l2_term = delta_params.T @ sub_FIM.values @ delta_params
-    return l2_term
 
-
-def _weighted_L2_penalty(l2_term, obj_function, regularization_weight):
-    """
-    Weight the L2 penalty, halved for the built-in objectives
-
-    SSE and SSE_weighted include a 1/2 in front of the sum of squared errors,
-    so the same factor is applied to the penalty.
-
-    Parameters
-    ----------
-    l2_term : Pyomo expression or float
-        The quadratic form (theta - theta_ref)^T prior_FIM (theta - theta_ref)
-    obj_function : callable
-        Objective function, e.g., `SSE`
-    regularization_weight : float
-        Weighting factor for the regularization term
-
-    Returns
-    -------
-    expr : Pyomo expression or float
-        The weighted penalty
-    """
     if obj_function is SSE or obj_function is SSE_weighted:
-        l2_term = 0.5 * l2_term
+        # the built-in objectives include a 1/2 in front of the sum of squared
+        # errors to cancel out the 2 in the gradient, so we apply the same factor
+        # to the regularization term for consistency
+        l2_term *= 0.5
+
     return regularization_weight * l2_term
 
 
@@ -341,12 +332,8 @@ def L2_regularized_objective(
         Expression representing the L2-regularized objective
     """
 
-    # Calculate the L2 penalty term
-    l2_term = _calculate_L2_penalty(model, prior_FIM, theta_ref)
-
-    # Combine with objective
-    return obj_function(model) + _weighted_L2_penalty(
-        l2_term, obj_function, regularization_weight
+    return obj_function(model) + _calculate_L2_penalty(
+        model, prior_FIM, theta_ref, regularization_weight, obj_function
     )
 
 
@@ -1130,6 +1117,10 @@ class Estimator:
             self.theta_ref = None
             self.regularization_weight = None
         elif self.regularization == RegularizationType.L2:
+            if self.obj_function is None:
+                raise ValueError(
+                    "obj_function must be provided when regularization='L2'."
+                )
             if prior_FIM is None:
                 raise ValueError("prior_FIM must be provided when regularization='L2'.")
             _validate_prior_FIM(prior_FIM, require_psd=True)
@@ -1417,6 +1408,21 @@ class Estimator:
             parmest_model = self._create_parmest_model(experiment_number)
             model.exp_scenarios[i].transfer_attributes_from(parmest_model)
 
+        # The prior is added once, on the theta of the first scenario, which the
+        # link constraints below tie to the parent theta. It is built before theta
+        # is set to theta_vals, so theta_ref=None uses the initialized values.
+        if self.regularization is None:
+            l2_penalty = 0
+        else:
+            l2_penalty = _calculate_L2_penalty(
+                model.exp_scenarios[0],
+                prior_FIM=self.prior_FIM,
+                theta_ref=self.theta_ref,
+                regularization_weight=self.regularization_weight,
+                obj_function=self.covariance_objective,
+            )
+        model.parmest_L2_penalty = pyo.Expression(expr=l2_penalty)
+
         model.theta_link_constraints = pyo.ConstraintList()
 
         # Link scenario-local theta variables to the parent/global EF theta vars.
@@ -1449,11 +1455,6 @@ class Estimator:
             for obj in block.component_objects(pyo.Objective):
                 obj.deactivate()
 
-        # the prior is written once, on the parent theta
-        model.parmest_L2_penalty = pyo.Expression(
-            expr=self._regularization_penalty(model, template_model)
-        )
-
         def total_obj(m):
             return (
                 sum(
@@ -1467,38 +1468,6 @@ class Estimator:
 
         self.ef_instance = model
         return model
-
-    def _regularization_penalty(self, model, template_model):
-        """
-        Prior term of the combined objective, on the parent theta variables
-
-        Parameters
-        ----------
-        model : ConcreteModel
-            Extensive form model with parent theta variables ``parmest_theta``
-        template_model : ConcreteModel
-            Labeled model of the first experiment, for names and ``theta_ref``
-
-        Returns
-        -------
-        expr : Pyomo expression or float
-            ``regularization_weight * (theta - theta_ref)^T prior_FIM (theta - theta_ref)``,
-            halved for ``SSE`` and ``SSE_weighted``. Zero without regularization.
-        """
-        # Regularization applies only to objectives that parmest builds
-        if self.regularization is None or not self.obj_function:
-            return 0.0
-
-        theta_vars = {name: model.parmest_theta[name] for name in model.parmest_theta}
-        l2_term = _calculate_L2_penalty(
-            template_model,
-            prior_FIM=self.prior_FIM,
-            theta_ref=self.theta_ref,
-            theta_vars=theta_vars,
-        )
-        return _weighted_L2_penalty(
-            l2_term, self.covariance_objective, self.regularization_weight
-        )
 
     def _Q_opt(
         self,
