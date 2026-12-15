@@ -23,6 +23,9 @@ import pyomo.dae as dae
 from pyomo.common.dependencies import numpy as np, pandas as pd, scipy, matplotlib
 from pyomo.common.fileutils import this_file_dir
 from pyomo.contrib.parmest.experiment import Experiment
+from pyomo.contrib.parmest.examples.rooney_biegler.rooney_biegler import (
+    RooneyBieglerExperiment,
+)
 from pyomo.contrib.pynumero.asl import AmplInterface
 
 ipopt_available = pyo.SolverFactory("ipopt").available()
@@ -633,10 +636,6 @@ class TestReducedHessianCovarianceChecks(unittest.TestCase):
     """The 'reduced_hessian' method checks the inverse reduced Hessian"""
 
     def setUp(self):
-        from pyomo.contrib.parmest.examples.rooney_biegler.rooney_biegler import (
-            RooneyBieglerExperiment,
-        )
-
         data = pd.DataFrame(
             data=[[1, 8.3], [2, 10.3], [3, 19.0], [4, 16.0], [5, 15.6], [7, 19.8]],
             columns=["hour", "y"],
@@ -647,43 +646,21 @@ class TestReducedHessianCovarianceChecks(unittest.TestCase):
         self.pest = parmest.Estimator(exp_list, obj_function="SSE_weighted")
         self.pest.theta_est()
 
-    def _cov_est_with(self, solve_result, inv_red_hes):
-        from unittest import mock
-        from pyomo.contrib.interior_point import inverse_reduced_hessian
-
-        with mock.patch.object(
-            inverse_reduced_hessian,
-            "inv_reduced_hessian_barrier",
-            return_value=(solve_result, inv_red_hes),
-        ):
-            return self.pest.cov_est(method="reduced_hessian")
-
-    def test_indefinite_inverse_reduced_hessian_raises(self):
-        # a saddle point: the inverse reduced Hessian has a negative eigenvalue
-        with pytest.raises(
-            RuntimeError, match=r"reduced Hessian is not positive semi-definite"
-        ):
-            self._cov_est_with(None, np.array([[1.0, 2.0], [2.0, 1.0]]))
-
-    def test_singular_reduced_hessian_raises(self):
-        with pytest.raises(
-            RuntimeError, match=r"reduced Hessian is singular.*asymptote.*rate_constant"
-        ):
-            self._cov_est_with(None, np.array([[1e20, -1e20], [-1e20, 1e20]]))
+    def test_reduced_hessian_covariance_at_minimum(self):
+        # a well-determined minimum passes the checks
+        cov = self.pest.cov_est(method="reduced_hessian")
+        self.assertTrue(np.all(np.isfinite(cov.values)))
+        self.assertTrue(np.all(np.linalg.eigvalsh(cov.values) > 0))
 
     def test_failed_reduced_hessian_solve_raises(self):
-        from pyomo.opt import SolverResults
-
-        solve_result = SolverResults()
-        solve_result.solver.termination_condition = (
-            pyo.TerminationCondition.maxIterations
-        )
+        # the reduced Hessian solve stops at its iteration limit
+        self.pest.solver_options = {"max_iter": 0}
         with pytest.raises(
             RuntimeError,
             match=r"inverse reduced Hessian did not terminate optimally "
             r"\(termination condition: maxIterations\)",
         ):
-            self._cov_est_with(solve_result, None)
+            self.pest.cov_est(method="reduced_hessian")
 
 
 @unittest.skipIf(
@@ -1933,80 +1910,98 @@ class TestRegularizationCore(unittest.TestCase):
             atol=1e-12,
         )
 
-    def _cov_from_fim(self, fim, theta_vals, **kwargs):
-        # compute_covariance_matrix with the finite-difference FIM set to fim
-        original_finite_difference_FIM = parmest._finite_difference_FIM
-        try:
-            parmest._finite_difference_FIM = lambda *args, **kw: fim
-            return parmest.compute_covariance_matrix(
-                experiment_list=[self.DummyExperiment()],
-                method=parmest.CovarianceMethod.finite_difference.value,
-                obj_function=kwargs.pop("obj_function", parmest.SSE_weighted),
-                theta_vals=theta_vals,
-                step=1e-3,
-                solver="ipopt",
-                tee=False,
-                **kwargs,
-            )
-        finally:
-            parmest._finite_difference_FIM = original_finite_difference_FIM
+    class FIMTestExperiment(Experiment):
+        """One measurement y = f(theta, x) that is linear in theta0 and theta1"""
 
+        def __init__(self, x, y, form):
+            m = pyo.ConcreteModel()
+            m.theta0 = pyo.Var(initialize=1.0, bounds=(-1e12, 1e12))
+            m.theta1 = pyo.Var(initialize=1.0, bounds=(-1e12, 1e12))
+            m.y = pyo.Var(initialize=y)
+            if form == "sum":
+                # theta0 and theta1 enter only as their sum
+                m.y_eqn = pyo.Constraint(expr=m.y == (m.theta0 + m.theta1) * x)
+            elif form == "unused":
+                # theta1 does not affect the measurement
+                m.aux = pyo.Var(initialize=1.0)
+                m.y_eqn = pyo.Constraint(expr=m.y == m.theta0 * x)
+                m.aux_eqn = pyo.Constraint(expr=m.aux == m.theta1)
+            elif form == "scaled":
+                # theta0 is of order 1e9 and nearly collinear with theta1
+                m.y_eqn = pyo.Constraint(
+                    expr=m.y == 1e-9 * m.theta0 * x + m.theta1 * (x + 0.01 * x**2)
+                )
+            elif form == "scaled_sum":
+                # the same units, with exactly collinear columns
+                m.y_eqn = pyo.Constraint(expr=m.y == (1e-9 * m.theta0 + m.theta1) * x)
+            m.experiment_outputs = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+            m.experiment_outputs[m.y] = y
+            m.unknown_parameters = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+            m.unknown_parameters.update(
+                (k, pyo.ComponentUID(k)) for k in [m.theta0, m.theta1]
+            )
+            m.measurement_error = pyo.Suffix(direction=pyo.Suffix.LOCAL)
+            m.measurement_error[m.y] = 0.1
+            super().__init__(model=m)
+
+    _X = [1.0, 2.0, 3.0, 4.0]
+
+    def _linear_covariance(self, form, theta_vals, **kwargs):
+        # finite-difference covariance, solving the linear experiments with ipopt
+        return parmest.compute_covariance_matrix(
+            experiment_list=[self.FIMTestExperiment(x, 2.0 * x, form) for x in self._X],
+            method=parmest.CovarianceMethod.finite_difference.value,
+            obj_function=parmest.SSE_weighted,
+            theta_vals=theta_vals,
+            step=1e-3,
+            solver="ipopt",
+            tee=False,
+            **kwargs,
+        )
+
+    @unittest.skipIf(not ipopt_available, "The 'ipopt' command is not available")
     def test_compute_covariance_matrix_singular_fim_raises(self):
-        theta_vals = {"theta0": 0.0, "theta1": 0.0}
+        theta_vals = {"theta0": 1.0, "theta1": 1.0}
         # theta0 and theta1 enter only as their sum
         with self.assertRaisesRegex(
             RuntimeError, r"FIM is singular \(rank 1 of 2\).*theta0.*theta1"
         ):
-            self._cov_from_fim(np.ones((2, 2)), theta_vals, obj_function=parmest.SSE)
+            self._linear_covariance("sum", theta_vals)
         # theta1 has no information (F_jj = 0)
         with self.assertRaisesRegex(
             RuntimeError, r"FIM is singular \(rank 1 of 2\).*involves: theta1 \("
         ):
-            self._cov_from_fim(np.diag([1.0, 0.0]), theta_vals)
+            self._linear_covariance("unused", theta_vals)
         # prior information on theta1 makes the FIM nonsingular
         prior_fim = pd.DataFrame([[1.0]], index=["theta1"], columns=["theta1"])
-        cov = self._cov_from_fim(np.ones((2, 2)), theta_vals, prior_FIM=prior_fim)
+        cov = self._linear_covariance("sum", theta_vals, prior_FIM=prior_fim)
+        # F = sum(x^2) / sigma^2 for each entry, plus the prior on theta1
+        fim = sum(x**2 for x in self._X) / 0.1**2 * np.ones((2, 2))
         np.testing.assert_allclose(
-            cov.values, np.linalg.inv(np.array([[1.0, 1.0], [1.0, 2.0]]))
+            cov.values, np.linalg.inv(fim + np.diag([0.0, 1.0])), rtol=1e-8
         )
 
+    @unittest.skipIf(not ipopt_available, "The 'ipopt' command is not available")
     def test_compute_covariance_matrix_badly_scaled_fim_is_not_singular(self):
-        # F = S C S with a 6e9 scale and r = 0.99999: not singular despite the scaling
-        r = 0.99999
-        s = np.array([1.0 / 6e9, 1.0])
-        theta_vals = {"theta0": 6e9, "theta1": 1.0}
-        C = np.array([[1.0, r], [r, 1.0]])
-        cov = self._cov_from_fim(np.outer(s, s) * C, theta_vals)
-        expected = np.outer(1.0 / s, 1.0 / s) * (
-            np.array([[1.0, -r], [-r, 1.0]]) / (1.0 - r**2)
-        )
+        theta_vals = {"theta0": 2e9, "theta1": 1.0}
+        cov = self._linear_covariance("scaled", theta_vals)
+        # the model is linear, so the FIM is J^T J / sigma^2 exactly
+        J = np.array([[1e-9 * x, x + 0.01 * x**2] for x in self._X])
+        expected = np.linalg.inv(J.T @ J / 0.1**2)
         np.testing.assert_allclose(cov.values, expected, rtol=1e-8)
+        # a 1e9 scale and a correlation near -1, but not singular
+        correlation = cov.values[0, 1] / np.sqrt(cov.values[0, 0] * cov.values[1, 1])
+        self.assertLess(correlation, -0.9999)
         # a singular FIM in the same units is still caught
         with self.assertRaisesRegex(RuntimeError, r"FIM is singular \(rank 1 of 2\)"):
-            self._cov_from_fim(np.outer(s, s) * np.ones((2, 2)), theta_vals)
+            self._linear_covariance("scaled_sum", theta_vals)
 
-    def _covariance_from_fake_fim(self, fim, theta_vals):
-        def fake_finite_difference_FIM(*args, **kwargs):
-            return fim
-
-        original_finite_difference_FIM = parmest._finite_difference_FIM
-        try:
-            parmest._finite_difference_FIM = fake_finite_difference_FIM
-            return parmest.compute_covariance_matrix(
-                experiment_list=[self.DummyExperiment()],
-                method=parmest.CovarianceMethod.finite_difference.value,
-                obj_function=parmest.SSE_weighted,
-                theta_vals=theta_vals,
-                step=1e-3,
-                solver="ipopt",
-                tee=False,
-            )
-        finally:
-            parmest._finite_difference_FIM = original_finite_difference_FIM
-
-    def test_compute_covariance_matrix_indefinite_fim_raises(self):
+    # A finite-difference FIM, plus a prior_FIM that must be positive
+    # semi-definite, cannot be indefinite, so the remaining checks call
+    # _check_information_matrix directly.
+    def test_check_information_matrix_indefinite_fim_raises(self):
+        names = ["theta0", "theta1"]
         # full rank but indefinite (eigenvalues 3 and -1), in any units
-        theta_vals = {"theta0": 6e9, "theta1": 1.0}
         s = np.array([1.0 / 6e9, 1.0])
         indefinite = np.array([[1.0, 2.0], [2.0, 1.0]])
         for fim in (indefinite, np.outer(s, s) * indefinite):
@@ -2015,37 +2010,37 @@ class TestRegularizationCore(unittest.TestCase):
                 r"FIM is not positive semi-definite.*\(-1, of the FIM scaled to "
                 r"a unit diagonal\).*theta0.*theta1",
             ):
-                self._covariance_from_fake_fim(fim, theta_vals)
+                parmest._check_information_matrix(fim, names)
 
         # a negative diagonal entry is indefinite, not "no information"
         with self.assertRaisesRegex(
             RuntimeError, r"FIM is not positive semi-definite.*theta0 \(-?1\)"
         ):
-            self._covariance_from_fake_fim(
-                np.array([[-1e-18, 0.0], [0.0, 1.0]]), theta_vals
+            parmest._check_information_matrix(
+                np.array([[-1e-18, 0.0], [0.0, 1.0]]), names
             )
 
-    def test_compute_covariance_matrix_round_off_negative_eigenvalue_is_singular(self):
+    def test_check_information_matrix_round_off_negative_eigenvalue_is_singular(self):
+        names = ["theta0", "theta1"]
         # a slightly negative round-off eigenvalue is singular, not indefinite
-        theta_vals = {"theta0": 0.0, "theta1": 0.0}
         fim = np.array([[1.0, 1.0], [1.0, 1.0 - 1e-13]])
         self.assertEqual(np.linalg.matrix_rank(fim), 2)
         with self.assertRaisesRegex(
             RuntimeError, r"FIM is singular \(rank 1 of 2\).*theta0.*theta1"
         ):
-            self._covariance_from_fake_fim(fim, theta_vals)
+            parmest._check_information_matrix(fim, names)
 
         # the same perturbation in the positive direction is full rank
         fim = np.array([[1.0, 1.0], [1.0, 1.0 + 1e-13]])
-        cov = self._covariance_from_fake_fim(fim, theta_vals)
-        self.assertTrue(np.all(np.isfinite(cov.values)))
+        scale, scaled = parmest._check_information_matrix(fim, names)
+        self.assertTrue(np.all(np.isfinite(scaled)))
 
-    def test_compute_covariance_matrix_non_finite_fim_raises(self):
-        theta_vals = {"theta0": 0.0, "theta1": 0.0}
+    def test_check_information_matrix_non_finite_fim_raises(self):
+        names = ["theta0", "theta1"]
         for bad in (np.nan, np.inf):
             with self.assertRaisesRegex(RuntimeError, r"FIM has non-finite entries"):
-                self._covariance_from_fake_fim(
-                    np.array([[1.0, 0.0], [0.0, bad]]), theta_vals
+                parmest._check_information_matrix(
+                    np.array([[1.0, 0.0], [0.0, bad]]), names
                 )
 
     def test_check_information_matrix_inverse_reduced_hessian(self):
