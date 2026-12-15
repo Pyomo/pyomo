@@ -441,6 +441,8 @@ class PyROS(object):
                 level=logging.DEBUG,
             )
             model_data.config = config
+            if uncertainty_set.is_scenario_based:
+                model_data.compute_and_set_uncertainty_scenarios()
 
             log_original_model_statistics(model_data, user_var_partitioning)
             IterationLogRecord.log_header_rule(config.progress_logger.info)

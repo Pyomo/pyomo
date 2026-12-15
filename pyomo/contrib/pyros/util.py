@@ -1076,11 +1076,17 @@ class ModelData:
         PyROS solver options.
     timing : TimingData
         Main timing data object.
+    discrete_uncertainty_scenarios : list[tuple[numbers.Real, ...]], optional
+        If ``config.uncertainty_set`` is scenario-based,
+        then this should be the unique scenarios making up
+        ``config.uncertainty_set``.
 
     Attributes
     ----------
     original_model : ConcreteModel
         Original user-provided model.
+    config : ConfigDict
+        PyROS solver options stored in `self`.
     timing : TimingData
         Main PyROS solver timing data object.
     working_model : ConcreteModel
@@ -1095,9 +1101,16 @@ class ModelData:
         added to the model by the user as a means of
         prioritizing separation problems mapped to
         second-stage inequality constraints.
+    discrete_uncertainty_scenarios : None or list[tuple[numbers.Real, ...]]
+        If ``config.uncertainty_set`` is scenario-based,
+        then this attribute should be set to the
+        unique scenarios that comprise ``config.uncertainty_set``.
+        Otherwise, this attribute should be set to ``None``.
     """
 
-    def __init__(self, original_model, config, timing):
+    def __init__(
+        self, original_model, config, timing, discrete_uncertainty_scenarios=None
+    ):
         self.original_model = original_model
         self.timing = timing
         self.config = config
@@ -1107,47 +1120,20 @@ class ModelData:
         self.separation_priority_suffix_finder = SuffixFinder(
             name="pyros_separation_priority", default=NOTSET
         )
+        self.discrete_uncertainty_scenarios = discrete_uncertainty_scenarios
 
-    @property
-    def config(self):
+    def compute_and_set_uncertainty_scenarios(self):
         """
-        ConfigDict : PyROS solver options stored in `self`.
-        Whenever this attribute is set,
-        ``self.discrete_uncertainty_scenarios`` is also updated.
+        Set ``self.discrete_uncertainty_scenarios`` to
+        the unique (up to rounding precision)
+        scenarios comprising ``self.config.uncertainty_set``.
         """
-        return self._config
-
-    @config.setter
-    def config(self, val):
-        self._config = config = val
-        # store the discrete scenarios comprising
-        # the config's uncertainty set now.
-        # this way, in a PyROS solve context,
-        # the unique scenarios won't need to be recalculated later
-        uncertainty_set_available = (
-            config is not None and config.uncertainty_set is not None
+        scenarios = self.config.uncertainty_set.scenarios
+        num_decimals = round(-np.log10(POINT_IN_UNCERTAINTY_SET_TOL))
+        _, uniq_indices = np.unique(
+            np.round(scenarios, num_decimals), axis=0, return_index=True
         )
-        if uncertainty_set_available and config.uncertainty_set.is_scenario_based:
-            scenarios = self.config.uncertainty_set.scenarios
-            num_decimals = round(-np.log10(POINT_IN_UNCERTAINTY_SET_TOL))
-            _, uniq_indices = np.unique(
-                np.round(scenarios, num_decimals), axis=0, return_index=True
-            )
-            self._discrete_uncertainty_scenarios = [
-                scenarios[idx] for idx in uniq_indices
-            ]
-        else:
-            self._discrete_uncertainty_scenarios = None
-
-    @property
-    def discrete_uncertainty_scenarios(self):
-        """
-        None or list[tuple[numbers.Real, ...]] : If the uncertainty
-        set in ``self.config`` is scenario-based, the
-        unique scenarios that comprise ``config.uncertainty_set``,
-        as of the point ``self.config`` was last updated.
-        """
-        return self._discrete_uncertainty_scenarios
+        self.discrete_uncertainty_scenarios = [scenarios[idx] for idx in uniq_indices]
 
     def preprocess(self, user_var_partitioning):
         """
