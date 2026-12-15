@@ -47,7 +47,7 @@ implemented in parmest.
     :math:`\boldsymbol{\Sigma}_{\boldsymbol{y}}` is the measurement error covariance matrix, and :math:`\sigma^2`
     is the variance of the measurement error. When the standard deviation of the measurement error is not supplied
     by the user, parmest approximates :math:`\sigma^2` as:
-    :math:`\hat{\sigma}^2 = \frac{1}{n-p} \sum_{i=1}^{n} \boldsymbol{\varepsilon}_{i}(\boldsymbol{\theta})^{\text{T}}
+    :math:`\hat{\sigma}^2 = \frac{2}{n-p} \sum_{i=1}^{n} \boldsymbol{\varepsilon}_{i}(\boldsymbol{\theta})^{\text{T}}
     \boldsymbol{\varepsilon}_{i}(\boldsymbol{\theta})`, and :math:`\boldsymbol{\varepsilon}_{i} \in \mathbb{R}^m`
     are the residuals between the data and model for experiment :math:`i`.
 

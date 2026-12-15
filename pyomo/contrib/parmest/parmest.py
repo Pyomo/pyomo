@@ -90,9 +90,8 @@ def SSE(model):
     """
     Returns an expression that is used to compute the sum of squared errors
     ('SSE') objective, assuming Gaussian i.i.d. errors (i.e., the measurements
-    are assumed to have equal variance, for example, when they are collected
-    using the same equipment)
-    For measurement errors with non-constant variance (or standard deviation),
+    are assumed to be independent with equal variance or standard deviation)
+    For correlated measurement errors with non-constant variance,
     the 'SSE_weighted' objective should be used
 
     Parameters
@@ -117,7 +116,7 @@ def SSE_weighted(model):
     or covariance of the measurement errors defined in the annotated Pyomo model
 
     This objective function is applicable to both homoscedastic
-    (constant-variance) and heteroskedastic (non-constant-variance, e.g.,
+    (constant-variance) and heteroscedastic (non-constant-variance, e.g.,
     proportional-error) measurement-error models
 
     Parameters
@@ -231,8 +230,8 @@ def _calculate_L2_penalty(model, prior_FIM, theta_ref=None, theta_vars=None):
     _validate_prior_FIM(prior_FIM, require_psd=True)
 
     # Get current model parameters
-    theta_components, current_param_names, _ = expanded_unknown_parameters(model)
-    param_map = {p.name: p for p in theta_components}
+    param_data_objects, current_param_names, _ = expanded_unknown_parameters(model)
+    param_map = {p.name: p for p in param_data_objects}
 
     # Confirm all matching parameters in both prior_FIM index and columns
     common_params = [p for p in current_param_names if p in prior_FIM.columns]
@@ -1787,7 +1786,7 @@ class Estimator:
                 try:
                     meas_error = [
                         ref_model.measurement_error[y_hat]
-                        for y_hat, y in ref_model.experiment_outputs.items()
+                        for y_hat in ref_model.experiment_outputs
                     ]
                 except KeyError:
                     raise KeyError(
@@ -1845,6 +1844,14 @@ class Estimator:
                             solver_options=self.solver_options,
                         )
                 elif all(item is not None for item in meas_error):
+                    if any(item != meas_error[0] for item in meas_error[1:]):
+                        raise RuntimeError(
+                            "The 'SSE' objective can be used to compute the covariance matrix "
+                            "only when all measurements have equal variance (or standard "
+                            "deviation). For measurements with unequal variances, use the "
+                            "'SSE_weighted' objective."
+                        )
+
                     if cov_method == CovarianceMethod.reduced_hessian:
                         # in the "reduced_hessian" method, the measurement error
                         # variance must be scaled by the probability constant that

@@ -267,7 +267,7 @@ def update_model_from_suffix(suffix_obj: pyo.Suffix, values):
             comp.set_value(float(new_val))
 
 
-def _build_meas_error_covariance_matrix(model, estimated_var=None):
+def _build_meas_error_covariance_matrix(model, estimated_variance=None):
     """
     Builds a full measurement-error covariance matrix
 
@@ -284,7 +284,7 @@ def _build_meas_error_covariance_matrix(model, estimated_var=None):
     ----------
     model : ConcreteModel
         Annotated Pyomo model
-    estimated_var: float or int, optional
+    estimated_variance: float or int, optional
         Value of the estimated variance of the measurement error
         in cases where the user does not supply the
         measurement-error standard deviation
@@ -319,17 +319,23 @@ def _build_meas_error_covariance_matrix(model, estimated_var=None):
                 standard_dev = model.measurement_error[y_hat]
                 Sigma_y[i, i] = standard_dev**2
             else:
-                Sigma_y[i, i] = estimated_var
+                Sigma_y[i, i] = estimated_variance
 
         # fill the off-diagonal elements from covariance entries
         # supplied by the user
         for key, err_cov in model.measurement_error.items():
-            if isinstance(key, tuple) and len(key) == 2:
+            if isinstance(key, tuple):
+                if len(key) != 2:
+                    raise RuntimeError(
+                        "Measurement-error covariance must be defined between two "
+                        "'experiment_outputs' variables."
+                    )
+
                 yi, yj = key
                 if yi.name not in outputs_name or yj.name not in outputs_name:
                     raise ValueError(
                         "Measurement-error covariance must be defined only between "
-                        "experiment output variables."
+                        "variables passed to the 'experiment_outputs' suffix."
                     )
 
                 i = outputs_index[yi.name]
@@ -349,7 +355,7 @@ def _build_meas_error_covariance_matrix(model, estimated_var=None):
     return Sigma_y
 
 
-def get_meas_error_covariance_matrix_inv(model, estimated_var=None):
+def get_meas_error_covariance_matrix_inv(model, estimated_variance=None):
     """
     Computes the inverse of the measurement-error covariance matrix
 
@@ -357,7 +363,7 @@ def get_meas_error_covariance_matrix_inv(model, estimated_var=None):
     ----------
     model : ConcreteModel
         Annotated Pyomo model
-    estimated_var: float or int, optional
+    estimated_variance: float or int, optional
         Value of the estimated variance of the measurement error
         in cases where the user does not supply the
         measurement-error standard deviation
@@ -368,7 +374,7 @@ def get_meas_error_covariance_matrix_inv(model, estimated_var=None):
         Inverse of the measurement-error covariance matrix
     """
     # get the measurement-error covariance matrix
-    Sigma_y = _build_meas_error_covariance_matrix(model, estimated_var)
+    Sigma_y = _build_meas_error_covariance_matrix(model, estimated_variance)
 
     # compute the inverse of the measurement-error covariance matrix
     try:
