@@ -1420,6 +1420,25 @@ class TestRooneyBiegler(unittest.TestCase):
         self.assertTrue(prof["success"].all())
         self.assertTrue(prof["lr_stat"].isna().all())
 
+    def test_profile_lr_stat_sse_with_zero_weight_l2(self):
+        # A zero weight leaves the objective unregularized
+        prior_FIM, theta_ref = self._l2_prior()
+        pest = self._estimator(
+            regularization="L2",
+            prior_FIM=prior_FIM,
+            theta_ref=theta_ref,
+            regularization_weight=0.0,
+        )
+        with LoggingIntercept(level=logging.WARNING) as LOG:
+            prof, _, _, _ = pest.profile_likelihood("asymptote", grid=[18.0, 21.0])
+        self.assertNotIn("lr_stat", LOG.getvalue())
+        unregularized, _, _, _ = self._estimator().profile_likelihood(
+            "asymptote", grid=[18.0, 21.0]
+        )
+        np.testing.assert_allclose(
+            prof["lr_stat"], unregularized["lr_stat"], rtol=1e-6, atol=1e-8
+        )
+
     def test_profile_lr_stat_perfect_fit(self):
         # Data exactly on the model, so SSE_hat = 0
         data = self.data.copy()

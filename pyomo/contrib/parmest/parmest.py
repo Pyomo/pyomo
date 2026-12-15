@@ -2860,7 +2860,7 @@ class Estimator:
         if self.obj_function == ObjectiveType.SSE_weighted:
             return 2.0 * len(self.exp_list) * (obj - obj_hat)
 
-        if self.regularization is not None:
+        if self.regularization is not None and self.regularization_weight:
             logger.warning(
                 "profile_likelihood: lr_stat is not defined for the 'SSE' "
                 "objective with regularization, which weighs the prior as if "
@@ -3135,8 +3135,8 @@ class Estimator:
 
             lr_stat is 2 * S * (obj - obj_hat) for "SSE_weighted" (S
             experiments) and N * log(obj / obj_hat) for "SSE" (N residuals);
-            it is NaN for custom objectives, for "SSE" with regularization,
-            and for "SSE" when obj_hat is 0. With "SSE_weighted" and L2
+            it is NaN for custom objectives, for "SSE" with a nonzero
+            regularization weight, and for "SSE" when obj_hat is 0. With "SSE_weighted" and L2
             regularization it is a profile posterior.
         intervals: pd.DataFrame
             Indexed by ``profiled_theta`` and ``alpha``, with columns
