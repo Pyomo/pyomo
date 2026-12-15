@@ -3252,7 +3252,7 @@ class _DRPolynomial:
 
         return SumExpression(
             [
-                coef * prod([uncertain_params[idx] for idx in idxs])
+                math.prod([uncertain_params[idx] for idx in idxs], start=coef)
                 for idxs, coef in self._terms.items()
             ]
         )
