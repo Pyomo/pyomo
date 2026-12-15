@@ -639,6 +639,9 @@ def _compute_jacobian(experiment, theta_vals, step, solver, tee, solver_options)
 # A negative eigenvalue smaller than this, relative to the largest, is round-off
 _NEGATIVE_EIGENVALUE_RTOL = 1e-8
 
+# the default bound_tolerance of inv_reduced_hessian_barrier
+_REDUCED_HESSIAN_BOUND_TOL = 1e-6
+
 _SINGULAR_MATRIX_ADVICE = (
     "Consider fixing or reparameterizing these parameters, collecting more "
     "informative data, or adding prior information (regularization='L2')."
@@ -707,12 +710,17 @@ def _check_information_matrix(matrix, theta_names, inverse=False):
     if n and eigen_values[0] < -negative_tol:
         direction = loadings(eigen_vectors[:, 0])
         if inverse:
+            # after an optimal solve, a singular reduced Hessian is the usual
+            # cause: its computed inverse is round-off of either sign
             raise RuntimeError(
-                f"The reduced Hessian is not positive semi-definite, so the "
-                f"estimate is not a local minimum. Its inverse has a negative "
-                f"eigenvalue ({eigen_values[0]:.3g}, of the inverse scaled to "
-                f"a unit diagonal) in the direction involving: {direction}. "
-                f"Check the solver status or try other initial values."
+                f"The inverse reduced Hessian is not positive semi-definite: it "
+                f"has a negative eigenvalue ({eigen_values[0]:.3g}, of the "
+                f"inverse scaled to a unit diagonal) in the direction involving: "
+                f"{direction}. After an optimal solve this usually means the "
+                f"reduced Hessian is singular, so the data do not determine "
+                f"these parameters; otherwise the estimate is not a local "
+                f"minimum. {_SINGULAR_MATRIX_ADVICE} Also check the solver "
+                f"status or try other initial values."
             )
         raise RuntimeError(
             f"The FIM is not positive semi-definite, so it does not define a "
@@ -795,10 +803,20 @@ def compute_covariance_matrix(
         Weighting factor for the regularization term. Default is 1.0.
     solver_options: dict, optional
         Dictionary of solver options to be passed for the finite difference calculations
+
     Returns
     -------
     cov : pd.DataFrame
         Covariance matrix of the estimated parameters
+
+    Raises
+    ------
+    RuntimeError
+        If the FIM has non-finite entries, is not positive semi-definite, or is
+        singular (the data do not determine all parameters)
+    ValueError
+        If regularization_weight is negative or the prior FIM does not match
+        the parameters
     """
     # store the FIM of all the experiments
     FIM_all_exp = []
@@ -1776,6 +1794,40 @@ class Estimator:
             # compute the inverse reduced hessian to be used
             # in the "reduced_hessian" method
 
+            # the reduced Hessian is defined only at an interior minimum
+            at_bound = {}
+            for experiment in self.exp_list:
+                model = _get_labeled_model(experiment)
+                for param in model.unknown_parameters:
+                    var_datas = param.values() if param.is_indexed() else [param]
+                    for var in var_datas:
+                        # a mutable Param has no bounds
+                        if var.ctype is not pyo.Var:
+                            continue
+                        value = self.estimated_theta[var.name]
+                        if (
+                            var.has_lb()
+                            and value - var.lb <= _REDUCED_HESSIAN_BOUND_TOL
+                        ):
+                            at_bound[var.name] = f"lower bound {var.lb:.6g}"
+                        elif (
+                            var.has_ub()
+                            and var.ub - value <= _REDUCED_HESSIAN_BOUND_TOL
+                        ):
+                            at_bound[var.name] = f"upper bound {var.ub:.6g}"
+            if at_bound:
+                bounds = ", ".join(
+                    f"{name} (at its {b})" for name, b in at_bound.items()
+                )
+                raise RuntimeError(
+                    f"The estimate is at a bound for: {bounds}. The "
+                    f"'reduced_hessian' method needs every estimated parameter "
+                    f"inside its bounds, so the covariance matrix cannot be "
+                    f"computed with it. Check that the bound is physical; if it "
+                    f"is, the data push the estimate against it, so consider "
+                    f"fixing that parameter."
+                )
+
             # retrieve the independent variables (i.e., estimated parameters)
             ind_vars = list(self.ef_instance.parmest_theta.values())
 
@@ -2144,6 +2196,18 @@ class Estimator:
         -------
         cov : pd.DataFrame
             Covariance matrix of the estimated parameters
+
+        Raises
+        ------
+        TypeError
+            If method or solver is not a string, or step is not a float
+        ValueError
+            If method is not a supported covariance method
+        RuntimeError
+            If the FIM (or, for 'reduced_hessian', the inverse reduced Hessian)
+            is non-finite, not positive semi-definite or singular; or, for
+            'reduced_hessian', if the solve does not terminate optimally or an
+            estimated parameter is at a bound
         """
         # check if the solver input is a string
         if not isinstance(solver, str):

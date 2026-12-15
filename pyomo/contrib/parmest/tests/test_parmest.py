@@ -636,12 +636,13 @@ class TestReducedHessianCovarianceChecks(unittest.TestCase):
     """The 'reduced_hessian' method checks the inverse reduced Hessian"""
 
     def setUp(self):
-        data = pd.DataFrame(
+        self.data = pd.DataFrame(
             data=[[1, 8.3], [2, 10.3], [3, 19.0], [4, 16.0], [5, 15.6], [7, 19.8]],
             columns=["hour", "y"],
         )
         exp_list = [
-            RooneyBieglerExperiment(data.loc[i, :], 0.1) for i in range(data.shape[0])
+            RooneyBieglerExperiment(self.data.loc[i, :], 0.1)
+            for i in range(self.data.shape[0])
         ]
         self.pest = parmest.Estimator(exp_list, obj_function="SSE_weighted")
         self.pest.theta_est()
@@ -661,6 +662,24 @@ class TestReducedHessianCovarianceChecks(unittest.TestCase):
             r"\(termination condition: maxIterations\)",
         ):
             self.pest.cov_est(method="reduced_hessian")
+
+    def test_reduced_hessian_at_bound_raises(self):
+        # unbounded, the asymptote estimate is 19.1; with asymptote <= 15 the
+        # estimate lies on the bound (the Estimator uses these labeled models)
+        exp_list = [
+            RooneyBieglerExperiment(self.data.loc[i, :], 0.1)
+            for i in range(self.data.shape[0])
+        ]
+        for exp in exp_list:
+            exp.get_labeled_model().asymptote.setub(15.0)
+        pest = parmest.Estimator(exp_list, obj_function="SSE_weighted")
+        _, theta = pest.theta_est()
+        self.assertAlmostEqual(theta["asymptote"], 15.0, places=5)
+        with self.assertRaisesRegex(
+            RuntimeError,
+            r"estimate is at a bound for: asymptote \(at its upper bound 15\)",
+        ):
+            pest.cov_est(method="reduced_hessian")
 
 
 @unittest.skipIf(
@@ -1996,6 +2015,25 @@ class TestRegularizationCore(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"FIM is singular \(rank 1 of 2\)"):
             self._linear_covariance("scaled_sum", theta_vals)
 
+    @unittest.skipIf(not ipopt_available, "The 'ipopt' command is not available")
+    @unittest.skipUnless(pynumero_ASL_available, "pynumero_ASL is not available")
+    def test_reduced_hessian_singular_raises(self):
+        # a singular reduced Hessian has an inverse of round-off of either sign
+        # (about 1e43 here), which is reported as singular, with its direction
+        for form, direction in (("sum", r"theta0 .*theta1 "), ("unused", r"theta1 ")):
+            with self.subTest(form=form):
+                pest = parmest.Estimator(
+                    [self.FIMTestExperiment(x, 2.0 * x, form) for x in self._X],
+                    obj_function="SSE_weighted",
+                )
+                pest.theta_est()
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    r"direction involving: " + direction + r".*usually means the "
+                    r"reduced Hessian is singular",
+                ):
+                    pest.cov_est(method="reduced_hessian")
+
     # A finite-difference FIM, plus a prior_FIM that must be positive
     # semi-definite, cannot be indefinite, so the remaining checks call
     # _check_information_matrix directly.
@@ -2052,7 +2090,7 @@ class TestRegularizationCore(unittest.TestCase):
         scale, scaled = parmest._check_information_matrix(cov, names, inverse=True)
         np.testing.assert_allclose(np.diag(scaled), [1.0, 1.0])
 
-        # an indefinite inverse reduced Hessian means a saddle point
+        # an indefinite inverse reduced Hessian: singular, or a saddle point
         with self.assertRaisesRegex(
             RuntimeError, r"reduced Hessian is not positive semi-definite"
         ):
