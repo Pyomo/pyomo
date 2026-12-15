@@ -632,7 +632,7 @@ def get_master_dr_degree(master_data):
             axis=0,
         )
 
-        return 1 + (
+        are_scenarios_affine_dependent = (
             # singleton set is always affinely independent
             len(unique_scenarios) > 1
             and (
@@ -649,6 +649,10 @@ def get_master_dr_degree(master_data):
                 != len(unique_scenarios) - 1
             )
         )
+        if are_scenarios_affine_dependent:
+            return 2
+        else:
+            return 1
     else:
         raise ValueError(
             f"Decision rule order {master_data.config.decision_rule_order} not supported."
