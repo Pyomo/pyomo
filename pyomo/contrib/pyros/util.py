@@ -3203,9 +3203,12 @@ def enforce_dr_degree(working_blk, config, degree):
                 dr_var.unfix()
 
 
-class _ScalarDRPolynomial:
+class _DRPolynomial:
     """
-    Representation of a scalar decision-rule polynomial.
+    Representation of a polynomial decision-rule for a single
+    (scalar) recourse variable of a robust optimization problem,
+    used to evaluate recourse variable as a function of the problem's
+    uncertain parameters.
 
     Parameters
     ----------
@@ -3255,7 +3258,7 @@ class _ScalarDRPolynomial:
         )
 
 
-class PolynomialDecisionRule:
+class DecisionRules:
     """
     A representation of a polynomial decision rule (recourse policy)
     approximation for evaluating the recourse variables
@@ -3268,7 +3271,7 @@ class PolynomialDecisionRule:
         Order of references to the problem's recourse variables.
     uncertain_param_order : tuple[ComponentUID]
         Order of references to the problem's uncertain parameters.
-    scalar_rules : tuple[_ScalarDRPolynomial]
+    scalar_rules : tuple[_DRPolynomial]
         Of same length as `recourse_var_order`.
         Order of the scalar rules is taken to match order of recourse
         variables specified in `recourse_var_order`.
@@ -3345,7 +3348,7 @@ def assemble_final_decision_rule(working_blk, config):
 
     Returns
     -------
-    final_decision_rule : PolynomialDecisionRule
+    final_decision_rule : DecisionRules
         Final decision rule.
     """
     uncertain_params_set = ComponentSet(working_blk.uncertain_params)
@@ -3364,7 +3367,7 @@ def assemble_final_decision_rule(working_blk, config):
         # nonadjustable second-stage vars follow static decision rules
         if working_ss_var not in effective_second_stage_vars_set:
             dr_polynomials.append(
-                _ScalarDRPolynomial(
+                _DRPolynomial(
                     num_uncertain_params=len(uncertain_params_set),
                     terms={(): working_ss_var.value},
                 )
@@ -3381,10 +3384,10 @@ def assemble_final_decision_rule(working_blk, config):
             )
             polynomial_terms[param_idx_tup] = dr_vdata.value
         dr_polynomials.append(
-            _ScalarDRPolynomial(len(uncertain_params_set), polynomial_terms)
+            _DRPolynomial(len(uncertain_params_set), polynomial_terms)
         )
 
-    return PolynomialDecisionRule(
+    return DecisionRules(
         recourse_var_order=tuple(
             ComponentUID(var) for var in config.second_stage_variables
         ),
@@ -3412,7 +3415,7 @@ def load_final_solution(model_data, master_soln, original_user_var_partitioning)
 
     Returns
     -------
-    final_decision_rule : PolynomialDecisionRule
+    final_decision_rule : DecisionRules
         Final decision rule (i.e., recourse policy) found by the
         PyROS solver.
     worst_case_param_vals : ComponentMap[ParamData, float]

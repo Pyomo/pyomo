@@ -12,14 +12,14 @@ Tests for interface to decision rules.
 """
 
 from pyomo.common import unittest
-from pyomo.contrib.pyros.util import PolynomialDecisionRule, _ScalarDRPolynomial
+from pyomo.contrib.pyros.util import DecisionRules, _DRPolynomial
 from pyomo.core.base import ComponentUID, ConcreteModel, Param, Var
 from pyomo.core.expr import SumExpression
 
 
-class TestScalarDRPolynomial(unittest.TestCase):
+class TestDRPolynomial(unittest.TestCase):
     def test_scalar_dr_polynomial(self):
-        dr_poly = _ScalarDRPolynomial(
+        dr_poly = _DRPolynomial(
             num_uncertain_params=3,
             terms={
                 (): 1.0,
@@ -60,9 +60,9 @@ class TestScalarDRPolynomial(unittest.TestCase):
             dr_poly.to_pyomo_expression([m.p[0], m.p[1]])
 
 
-class TestPolynomialDecisionRule(unittest.TestCase):
+class TestDecisionRules(unittest.TestCase):
     def test_scalar_dr_polynomial(self):
-        dr_poly_1 = _ScalarDRPolynomial(
+        dr_poly_1 = _DRPolynomial(
             num_uncertain_params=3,
             terms={
                 (): 1.0,
@@ -77,7 +77,7 @@ class TestPolynomialDecisionRule(unittest.TestCase):
                 (2, 2): 3.5,
             },
         )
-        dr_poly_2 = _ScalarDRPolynomial(
+        dr_poly_2 = _DRPolynomial(
             num_uncertain_params=3,
             terms={
                 (): 1.5,
@@ -100,7 +100,7 @@ class TestPolynomialDecisionRule(unittest.TestCase):
 
         exc_str = "Length.*`scalar_rules`.*2.*does not match length 1"
         with self.assertRaisesRegex(ValueError, exc_str):
-            PolynomialDecisionRule(
+            DecisionRules(
                 # mismatch in number of recourse variables
                 recourse_var_order=[ComponentUID(m.z1)],
                 uncertain_param_order=[ComponentUID(p) for p in m.p.values()],
@@ -108,14 +108,14 @@ class TestPolynomialDecisionRule(unittest.TestCase):
             )
         exc_str = "Number of.*parameters.*3.*match length 1"
         with self.assertRaisesRegex(ValueError, exc_str):
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=[ComponentUID(m.z1), ComponentUID(m.z2)],
                 # mismatch in number of uncertain parameters
                 uncertain_param_order=[ComponentUID(m.p[0])],
                 scalar_rules=[dr_poly_1, dr_poly_2],
             )
 
-        decision_rule = PolynomialDecisionRule(
+        decision_rule = DecisionRules(
             recourse_var_order=[ComponentUID(m.z1), ComponentUID(m.z2)],
             uncertain_param_order=[ComponentUID(p) for p in m.p.values()],
             scalar_rules=[dr_poly_1, dr_poly_2],

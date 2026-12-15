@@ -87,8 +87,8 @@ from pyomo.contrib.pyros.util import (
     pyrosTerminationCondition,
     log_original_model_statistics,
     ModelData,
-    PolynomialDecisionRule,
-    _ScalarDRPolynomial,
+    DecisionRules,
+    _DRPolynomial,
     VariablePartitioning,
 )
 
@@ -267,7 +267,7 @@ def build_leyffer_two_cons_two_params():
 
 
 def assert_decision_rules_almost_equal(
-    test: unittest.TestCase, dr1: PolynomialDecisionRule, dr2: PolynomialDecisionRule
+    test: unittest.TestCase, dr1: DecisionRules, dr2: DecisionRules
 ):
     """
     Assert two polynomial decision rule objects are nearly equal to each other.
@@ -276,7 +276,7 @@ def assert_decision_rules_almost_equal(
     ----------
     test : unittest.TestCase
         Test for which to make the assertion.
-    dr1 : PolynomialDecisionRule
+    dr1 : DecisionRules
         First decision rule.
     cm2 : ComponentMap
         Second decision rule.
@@ -350,7 +350,7 @@ def assert_component_to_float_map_almost_equal(test, cm1, cm2, rtol=0.0, atol=1e
 
 class TestAssertDecisionRulesAlmostEqual(unittest.TestCase):
     def test_decision_rules_equal(self):
-        dr_poly_1 = _ScalarDRPolynomial(
+        dr_poly_1 = _DRPolynomial(
             num_uncertain_params=3,
             terms={
                 (): 1.0,
@@ -365,7 +365,7 @@ class TestAssertDecisionRulesAlmostEqual(unittest.TestCase):
                 (2, 2): 3.5,
             },
         )
-        dr_poly_2 = _ScalarDRPolynomial(
+        dr_poly_2 = _DRPolynomial(
             num_uncertain_params=3,
             terms={
                 (): 1.5,
@@ -383,7 +383,7 @@ class TestAssertDecisionRulesAlmostEqual(unittest.TestCase):
         m = ConcreteModel()
         m.z = Var(range(2))
         m.p = Param(range(3), initialize=1, mutable=True)
-        dr = PolynomialDecisionRule(
+        dr = DecisionRules(
             recourse_var_order=[ComponentUID(z) for z in m.z.values()],
             uncertain_param_order=[ComponentUID(p) for p in m.p.values()],
             scalar_rules=[dr_poly_1, dr_poly_2],
@@ -395,7 +395,7 @@ class TestAssertDecisionRulesAlmostEqual(unittest.TestCase):
             assert_decision_rules_almost_equal(
                 self,
                 dr,
-                PolynomialDecisionRule(
+                DecisionRules(
                     recourse_var_order=reversed(
                         [ComponentUID(z) for z in m.z.values()]
                     ),
@@ -408,7 +408,7 @@ class TestAssertDecisionRulesAlmostEqual(unittest.TestCase):
             assert_decision_rules_almost_equal(
                 self,
                 dr,
-                PolynomialDecisionRule(
+                DecisionRules(
                     recourse_var_order=[ComponentUID(z) for z in m.z.values()],
                     uncertain_param_order=reversed(
                         [ComponentUID(p) for p in m.p.values()]
@@ -422,10 +422,10 @@ class TestAssertDecisionRulesAlmostEqual(unittest.TestCase):
             assert_decision_rules_almost_equal(
                 self,
                 dr,
-                PolynomialDecisionRule(
+                DecisionRules(
                     recourse_var_order=[ComponentUID(z) for z in m.z.values()],
                     uncertain_param_order=[ComponentUID(p) for p in m.p.values()],
-                    scalar_rules=[dr_poly_1, _ScalarDRPolynomial(len(m.p), {(): 0})],
+                    scalar_rules=[dr_poly_1, _DRPolynomial(len(m.p), {(): 0})],
                 ),
             )
 
@@ -434,12 +434,12 @@ class TestAssertDecisionRulesAlmostEqual(unittest.TestCase):
             assert_decision_rules_almost_equal(
                 self,
                 dr,
-                PolynomialDecisionRule(
+                DecisionRules(
                     recourse_var_order=[ComponentUID(z) for z in m.z.values()],
                     uncertain_param_order=[ComponentUID(p) for p in m.p.values()],
                     scalar_rules=[
                         dr_poly_1,
-                        _ScalarDRPolynomial(
+                        _DRPolynomial(
                             len(m.p),
                             terms={
                                 (): 1.5,
@@ -525,7 +525,7 @@ class TestPyROSSolveCardinalitySet(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(q) for q in m.q.values()),
                 scalar_rules=(),
@@ -557,7 +557,7 @@ class TestPyROSSolveCardinalitySet(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res2.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(q) for q in m.q.values()),
                 scalar_rules=(),
@@ -617,7 +617,7 @@ class TestPyROSSolveFactorModelSet(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.u1), ComponentUID(m.u2)),
                 scalar_rules=(),
@@ -681,7 +681,7 @@ class TestPyROSSolveAxisAlignedEllipsoidalSet(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=[],
                 uncertain_param_order=[ComponentUID(m.u1), ComponentUID(m.u2)],
                 scalar_rules=[],
@@ -858,7 +858,7 @@ class TestPyROSSolveCartesianProductSet(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(q) for q in m.q.values()),
                 scalar_rules=(),
@@ -992,7 +992,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.p[1]),),
                 scalar_rules=(),
@@ -1031,7 +1031,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.p[1]),),
                 scalar_rules=(),
@@ -1070,7 +1070,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.p[1]),),
                 scalar_rules=(),
@@ -1114,7 +1114,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.q),),
                 scalar_rules=(),
@@ -1165,7 +1165,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.u),),
                 scalar_rules=(),
@@ -1220,7 +1220,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res2.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.q),),
                 scalar_rules=(),
@@ -1351,7 +1351,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.p[1]),),
                 scalar_rules=(),
@@ -1469,7 +1469,7 @@ class RegressionTest(unittest.TestCase):
             assert_decision_rules_almost_equal(
                 self,
                 results.decision_rule,
-                PolynomialDecisionRule(
+                DecisionRules(
                     recourse_var_order=(),
                     uncertain_param_order=(ComponentUID(m.u),),
                     scalar_rules=(),
@@ -1909,7 +1909,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.q),),
                 scalar_rules=(),
@@ -1964,7 +1964,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.u),),
                 scalar_rules=(),
@@ -2013,7 +2013,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.u),),
                 scalar_rules=(),
@@ -2117,7 +2117,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.u),),
                 scalar_rules=(),
@@ -2212,12 +2212,11 @@ class RegressionTest(unittest.TestCase):
             assert_decision_rules_almost_equal(
                 self,
                 res.decision_rule,
-                PolynomialDecisionRule(
+                DecisionRules(
                     recourse_var_order=(ComponentUID(x) for x in (m.x1, m.x2, m.x3)),
                     uncertain_param_order=(ComponentUID(m.u),),
                     scalar_rules=tuple(
-                        _ScalarDRPolynomial(1, {(): x.value})
-                        for x in (m.x1, m.x2, m.x3)
+                        _DRPolynomial(1, {(): x.value}) for x in (m.x1, m.x2, m.x3)
                     ),
                 ),
             )
@@ -2284,12 +2283,11 @@ class RegressionTest(unittest.TestCase):
             assert_decision_rules_almost_equal(
                 self,
                 res.decision_rule,
-                PolynomialDecisionRule(
+                DecisionRules(
                     recourse_var_order=(ComponentUID(x) for x in partitioning["ssv"]),
                     uncertain_param_order=(ComponentUID(m.u),),
                     scalar_rules=tuple(
-                        _ScalarDRPolynomial(1, {(): x.value})
-                        for x in partitioning["ssv"]
+                        _DRPolynomial(1, {(): x.value}) for x in partitioning["ssv"]
                     ),
                 ),
             )
@@ -2433,12 +2431,12 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(ComponentUID(m.x2),),
                 uncertain_param_order=(ComponentUID(m.u),),
                 # coefficient matching says x2 == 1,
                 # effectively forcing slope of decision rule to 0
-                scalar_rules=(_ScalarDRPolynomial(1, {(): 1, (0,): 0}),),
+                scalar_rules=(_DRPolynomial(1, {(): 1, (0,): 0}),),
             ),
         )
 
@@ -2485,7 +2483,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.q1), ComponentUID(m.q2)),
                 scalar_rules=(),
@@ -2552,7 +2550,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.q),),
                 scalar_rules=(),
@@ -2648,7 +2646,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.u),),
                 scalar_rules=(),
@@ -2736,7 +2734,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=[ComponentUID(q) for q in m.q.values()],
                 scalar_rules=(),
@@ -2800,11 +2798,11 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(ComponentUID(m.z),),
                 uncertain_param_order=(ComponentUID(m.q),),
                 scalar_rules=(
-                    _ScalarDRPolynomial(
+                    _DRPolynomial(
                         num_uncertain_params=1,
                         terms={
                             (): 0,
@@ -2867,7 +2865,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.q1), ComponentUID(m.q2)),
                 scalar_rules=(),
@@ -2921,7 +2919,7 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.q1), ComponentUID(m.q2)),
                 scalar_rules=(),
@@ -2965,19 +2963,19 @@ class RegressionTest(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(ComponentUID(x) for x in (m.x1, m.x2, m.x3)),
                 uncertain_param_order=(ComponentUID(m.q1), ComponentUID(m.q2)),
                 scalar_rules=(
                     # only the static term for x1,
                     # since x1 is effectively first-stage
-                    _ScalarDRPolynomial(2, {(): 1}),
+                    _DRPolynomial(2, {(): 1}),
                     # for x2 and x3, the DRs follow from coefficient
                     # matching
-                    _ScalarDRPolynomial(
+                    _DRPolynomial(
                         2, {(): 0, (0,): 1, (1,): 0, (0, 0): 0, (0, 1): 0, (1, 1): 0}
                     ),
-                    _ScalarDRPolynomial(
+                    _DRPolynomial(
                         2, {(): 3, (0,): 0, (1,): 0, (0, 0): 0, (0, 1): 1, (1, 1): 0}
                     ),
                 ),
@@ -3034,10 +3032,10 @@ class TestPyROSSeparationPriorityOrder(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(ComponentUID(m.z),),
                 uncertain_param_order=(ComponentUID(m.q),),
-                scalar_rules=(_ScalarDRPolynomial(1, {(): 0}),),
+                scalar_rules=(_DRPolynomial(1, {(): 0}),),
             ),
         )
 
@@ -3080,7 +3078,7 @@ class TestPyROSSeparationPriorityOrder(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.q),),
                 scalar_rules=(),
@@ -3124,7 +3122,7 @@ class TestPyROSSeparationPriorityOrder(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(m.q),),
                 scalar_rules=(),
@@ -3177,10 +3175,10 @@ class TestPyROSSeparationPriorityOrder(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(ComponentUID(m.x2),),
                 uncertain_param_order=(ComponentUID(m.u),),
-                scalar_rules=(_ScalarDRPolynomial(1, {(): m.x2.value, (0,): 0}),),
+                scalar_rules=(_DRPolynomial(1, {(): m.x2.value, (0,): 0}),),
             ),
         )
 
@@ -3316,7 +3314,7 @@ class TestReformulateSecondStageEqualitiesDiscrete(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(q) for q in m.q.values()),
                 scalar_rules=(),
@@ -3360,7 +3358,7 @@ class TestReformulateSecondStageEqualitiesDiscrete(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(q) for q in m.q.values()),
                 scalar_rules=(),
@@ -3401,7 +3399,7 @@ class TestReformulateSecondStageEqualitiesDiscrete(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(),
                 uncertain_param_order=(ComponentUID(q) for q in m.q.values()),
                 scalar_rules=(),
@@ -3438,10 +3436,10 @@ class TestReformulateSecondStageEqualitiesDiscrete(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(ComponentUID(m.z),),
                 uncertain_param_order=(ComponentUID(m.q),),
-                scalar_rules=(_ScalarDRPolynomial(1, {(): -10 / 3, (0,): 2 / 3}),),
+                scalar_rules=(_DRPolynomial(1, {(): -10 / 3, (0,): 2 / 3}),),
             ),
         )
 
@@ -3478,10 +3476,10 @@ class TestReformulateSecondStageEqualitiesDiscrete(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(ComponentUID(m.z),),
                 uncertain_param_order=(ComponentUID(m.q),),
-                scalar_rules=(_ScalarDRPolynomial(1, {(): 0, (0,): 0}),),
+                scalar_rules=(_DRPolynomial(1, {(): 0, (0,): 0}),),
             ),
         )
 
@@ -3668,7 +3666,7 @@ class TestPyROSVarsAsUncertainParams(unittest.TestCase):
             assert_decision_rules_almost_equal(
                 self,
                 res.decision_rule,
-                PolynomialDecisionRule(
+                DecisionRules(
                     recourse_var_order=(),
                     uncertain_param_order=(
                         ComponentUID(p) for p in model.uvar.values()
@@ -3972,10 +3970,10 @@ class TestAvoidUnitConsistencyChecks(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             results.decision_rule,
-            PolynomialDecisionRule(
+            DecisionRules(
                 recourse_var_order=(ComponentUID(m.z),),
                 uncertain_param_order=(ComponentUID(m.q),),
-                scalar_rules=(_ScalarDRPolynomial(1, {(): -2, (0,): 0}),),
+                scalar_rules=(_DRPolynomial(1, {(): -2, (0,): 0}),),
             ),
         )
 
@@ -5221,7 +5219,7 @@ class TestPyROSNoVarsParams(unittest.TestCase):
             self, res.worst_case_param_vals, ComponentMap()
         )
         assert_decision_rules_almost_equal(
-            self, res.decision_rule, PolynomialDecisionRule((), (), ())
+            self, res.decision_rule, DecisionRules((), (), ())
         )
 
     @parameterized.expand([[True], [False]])
@@ -5274,9 +5272,7 @@ class TestPyROSNoVarsParams(unittest.TestCase):
             self, res.worst_case_param_vals, ComponentMap(((mdl.q, 1),))
         )
         assert_decision_rules_almost_equal(
-            self,
-            res.decision_rule,
-            PolynomialDecisionRule((), (ComponentUID(mdl.q),), ()),
+            self, res.decision_rule, DecisionRules((), (ComponentUID(mdl.q),), ())
         )
 
     @parameterized.expand([[True], [False]])
@@ -5324,9 +5320,7 @@ class TestPyROSNoVarsParams(unittest.TestCase):
             self, res.worst_case_param_vals, ComponentMap(((mdl.q, 0.5),))
         )
         assert_decision_rules_almost_equal(
-            self,
-            res.decision_rule,
-            PolynomialDecisionRule((), (ComponentUID(mdl.q),), ()),
+            self, res.decision_rule, DecisionRules((), (ComponentUID(mdl.q),), ())
         )
 
     @unittest.skipUnless(ipopt_available, "IPOPT is not available")
@@ -5371,9 +5365,7 @@ class TestPyROSNoVarsParams(unittest.TestCase):
         assert_decision_rules_almost_equal(
             self,
             res.decision_rule,
-            PolynomialDecisionRule(
-                (ComponentUID(m.z),), (), (_ScalarDRPolynomial(0, {(): 1}),)
-            ),
+            DecisionRules((ComponentUID(m.z),), (), (_DRPolynomial(0, {(): 1}),)),
         )
 
 
