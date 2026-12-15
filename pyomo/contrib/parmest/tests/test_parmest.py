@@ -2018,9 +2018,10 @@ class TestRegularizationCore(unittest.TestCase):
     @unittest.skipIf(not ipopt_available, "The 'ipopt' command is not available")
     @unittest.skipUnless(pynumero_ASL_available, "pynumero_ASL is not available")
     def test_reduced_hessian_singular_raises(self):
-        # a singular reduced Hessian has an inverse of round-off of either sign
-        # (about 1e43 here), which is reported as singular, with its direction
-        for form, direction in (("sum", r"theta0 .*theta1 "), ("unused", r"theta1 ")):
+        # a singular reduced Hessian either fails the KKT factorization or
+        # gives an inverse of round-off of either sign (about 1e43); both are
+        # reported as singular
+        for form in ("sum", "unused"):
             with self.subTest(form=form):
                 pest = parmest.Estimator(
                     [self.FIMTestExperiment(x, 2.0 * x, form) for x in self._X],
@@ -2028,9 +2029,7 @@ class TestRegularizationCore(unittest.TestCase):
                 )
                 pest.theta_est()
                 with self.assertRaisesRegex(
-                    RuntimeError,
-                    r"direction involving: " + direction + r".*usually means the "
-                    r"reduced Hessian is singular",
+                    RuntimeError, r"usually means the reduced Hessian is singular"
                 ):
                     pest.cov_est(method="reduced_hessian")
 

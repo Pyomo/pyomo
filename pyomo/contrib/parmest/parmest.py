@@ -1831,14 +1831,23 @@ class Estimator:
             # retrieve the independent variables (i.e., estimated parameters)
             ind_vars = list(self.ef_instance.parmest_theta.values())
 
-            solve_result, inv_red_hes = (
-                inverse_reduced_hessian.inv_reduced_hessian_barrier(
-                    self.ef_instance,
-                    independent_variables=ind_vars,
-                    solver_options=self.solver_options,
-                    tee=self.tee,
+            try:
+                solve_result, inv_red_hes = (
+                    inverse_reduced_hessian.inv_reduced_hessian_barrier(
+                        self.ef_instance,
+                        independent_variables=ind_vars,
+                        solver_options=self.solver_options,
+                        tee=self.tee,
+                    )
                 )
-            )
+            except RuntimeError as error:
+                # the factorization of the KKT matrix failed
+                raise RuntimeError(
+                    f"The inverse reduced Hessian could not be computed "
+                    f"({error}). This usually means the reduced Hessian is "
+                    f"singular, so the data do not determine all parameters. "
+                    f"{_SINGULAR_MATRIX_ADVICE}"
+                ) from error
 
             if inv_red_hes is None:
                 raise RuntimeError(
