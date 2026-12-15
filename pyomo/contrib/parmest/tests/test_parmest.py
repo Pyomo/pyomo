@@ -23,6 +23,9 @@ import pyomo.dae as dae
 from pyomo.common.dependencies import numpy as np, pandas as pd, scipy, matplotlib
 from pyomo.common.fileutils import this_file_dir
 from pyomo.contrib.parmest.experiment import Experiment
+from pyomo.contrib.parmest.examples.rooney_biegler.rooney_biegler import (
+    RooneyBieglerExperiment,
+)
 from pyomo.contrib.pynumero.asl import AmplInterface
 from pyomo.common.tee import capture_output
 from pyomo.common.log import LoggingIntercept
@@ -3721,10 +3724,6 @@ class TestContribSolver(unittest.TestCase):
     """pyomo.contrib.solver solvers give the same results as ipopt_v2"""
 
     def setUp(self):
-        from pyomo.contrib.parmest.examples.rooney_biegler.rooney_biegler import (
-            RooneyBieglerExperiment,
-        )
-
         data = pd.DataFrame(
             data=[[1, 8.3], [2, 10.3], [3, 19.0], [4, 16.0], [5, 15.6], [7, 19.8]],
             columns=["hour", "y"],
