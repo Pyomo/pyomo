@@ -289,6 +289,32 @@ def _calculate_L2_penalty(model, prior_FIM, theta_ref=None, theta_vars=None):
     return l2_term
 
 
+def _weighted_L2_penalty(l2_term, obj_function, regularization_weight):
+    """
+    Weight the L2 penalty, halved for the built-in objectives
+
+    SSE and SSE_weighted include a 1/2 in front of the sum of squared errors,
+    so the same factor is applied to the penalty.
+
+    Parameters
+    ----------
+    l2_term : Pyomo expression or float
+        The quadratic form (theta - theta_ref)^T prior_FIM (theta - theta_ref)
+    obj_function : callable
+        Objective function, e.g., `SSE`
+    regularization_weight : float
+        Weighting factor for the regularization term
+
+    Returns
+    -------
+    expr : Pyomo expression or float
+        The weighted penalty
+    """
+    if obj_function is SSE or obj_function is SSE_weighted:
+        l2_term = 0.5 * l2_term
+    return regularization_weight * l2_term
+
+
 def L2_regularized_objective(
     model, prior_FIM, theta_ref=None, regularization_weight=1.0, obj_function=SSE
 ):
@@ -320,18 +346,9 @@ def L2_regularized_objective(
     l2_term = _calculate_L2_penalty(model, prior_FIM, theta_ref)
 
     # Combine with objective
-    object_expr = obj_function(model)
-
-    if obj_function is SSE or obj_function is SSE_weighted:
-        # the built-in objectives include a 1/2 in front of the sum of squared
-        # errors to cancel out the 2 in the gradient, so we apply the same factor
-        # to the regularization term for consistency
-        l2_term *= 0.5
-
-    # Calculate the regularized objective
-    l2reg_objective = object_expr + (regularization_weight * l2_term)
-
-    return l2reg_objective
+    return obj_function(model) + _weighted_L2_penalty(
+        l2_term, obj_function, regularization_weight
+    )
 
 
 def _check_model_labels(model):
@@ -1014,6 +1031,9 @@ class Estimator:
         Weighting factor for the regularization term. Used with
         ``regularization="L2"``. Default is 1.0.
         The regularization term is added once, not once per experiment.
+        (Earlier versions added it once per experiment, so with more than
+        one experiment, estimates, objective values and covariances change.) The objective returned by ``theta_est`` is
+        (data term + regularization term) / number of experiments.
         With ``obj_function="SSE"``, the penalty is weighed against unscaled
         residuals (as if sigma = 1) and a warning is logged; use
         ``"SSE_weighted"`` with measurement errors.
@@ -1127,11 +1147,13 @@ class Estimator:
             self.theta_ref = theta_ref
             self.regularization_weight = regularization_weight
 
-            if self.obj_function == ObjectiveType.SSE:
+            if self.obj_function == ObjectiveType.SSE and regularization_weight > 0:
                 logger.warning(
                     "Estimator: with obj_function='SSE' and regularization='L2', "
                     "SSE weighs the prior as if sigma = 1, so the estimate and "
-                    "cov_est use different priors. Use obj_function="
+                    "cov_est use different priors, and the cov_est methods can "
+                    "disagree ('reduced_hessian' also estimates sigma^2 from an "
+                    "objective that includes the prior). Use obj_function="
                     "'SSE_weighted' with measurement errors."
                 )
 
@@ -1474,10 +1496,9 @@ class Estimator:
             theta_ref=self.theta_ref,
             theta_vars=theta_vars,
         )
-        if self.covariance_objective in (SSE, SSE_weighted):
-            # match the 1/2 of the built-in objectives
-            l2_term = 0.5 * l2_term
-        return self.regularization_weight * l2_term
+        return _weighted_L2_penalty(
+            l2_term, self.covariance_objective, self.regularization_weight
+        )
 
     def _Q_opt(
         self,

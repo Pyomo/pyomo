@@ -43,10 +43,14 @@ def main():
         columns=['hour', 'y'],
     )
 
+    # Measurement error standard deviation; SSE_weighted weighs the data and
+    # the prior on the same (inverse variance) scale
+    measurement_error = 0.1
+
     # Create an experiment list
     exp_list = []
     for i in range(data.shape[0]):
-        exp = RooneyBieglerExperiment(data.loc[i, :])
+        exp = RooneyBieglerExperiment(data.loc[i, :], measure_error=measurement_error)
         # Example-scoped stabilization: keep rate_constant in a practical range.
         m = exp.get_labeled_model()
         m.rate_constant.setlb(0.0)
@@ -56,7 +60,7 @@ def main():
     # Create an instance of the parmest estimator (L2)
     pest_l2 = parmest.Estimator(
         exp_list,
-        obj_function="SSE",
+        obj_function="SSE_weighted",
         regularization='L2',
         prior_FIM=prior_FIM_l2,
         theta_ref=theta_ref,

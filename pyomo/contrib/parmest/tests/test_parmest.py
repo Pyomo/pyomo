@@ -1777,6 +1777,17 @@ class TestRegularizationCore(unittest.TestCase):
             )
         self.assertIn(message, LOG.getvalue())
 
+        # no warning when the prior has no weight
+        with LoggingIntercept(level=logging.WARNING) as LOG:
+            parmest.Estimator(
+                exp_list,
+                obj_function="SSE",
+                regularization="L2",
+                prior_FIM=prior_fim,
+                regularization_weight=0.0,
+            )
+        self.assertNotIn(message, LOG.getvalue())
+
         # no warning with SSE_weighted
         with LoggingIntercept(level=logging.WARNING) as LOG:
             parmest.Estimator(
@@ -2295,13 +2306,14 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
             regularization_weight=self.weight if weight is None else weight,
         )
 
-    def _closed_form(self, idx=None, weight=None):
+    def _closed_form(self, idx=None, weight=None, M0=None):
         # closed-form Gaussian posterior of the data points in idx
         w = self.weight if weight is None else weight
         idx = range(len(self.x)) if idx is None else idx
         X = np.array([[1.0, self.x[i]] for i in idx])
         y = np.array([self.y[i] for i in idx])
-        M0 = self.prior_fim.loc[self.theta_names, self.theta_names].values
+        if M0 is None:
+            M0 = self.prior_fim.loc[self.theta_names, self.theta_names].values
         theta0 = np.array([self.theta_ref[n] for n in self.theta_names])
         precision = X.T @ X / self.sigma**2 + w * M0
         V = np.linalg.inv(precision)
@@ -2335,6 +2347,27 @@ class TestRegularizationMultipleExperiments(unittest.TestCase):
                 0.5 * r @ r + 0.5 * self.weight * delta @ M0 @ delta
             ) / n_split
             self.assertAlmostEqual(obj, expected_obj, places=6)
+
+    def test_prior_subset_matches_closed_form_posterior(self):
+        # a prior on theta1 only, with three experiments
+        prior_fim = pd.DataFrame([[400.0]], index=["theta1"], columns=["theta1"])
+        pest = parmest.Estimator(
+            self._exp_list(3),
+            obj_function="SSE_weighted",
+            regularization="L2",
+            prior_FIM=prior_fim,
+            theta_ref={"theta1": self.theta_ref["theta1"]},
+            regularization_weight=self.weight,
+        )
+        _, theta = pest.theta_est()
+        cov = pest.cov_est(method="finite_difference")
+        theta_expected, V_expected = self._closed_form(M0=np.diag([0.0, 400.0]))
+        np.testing.assert_allclose(
+            self._theta_array(theta), theta_expected, rtol=1e-6, atol=1e-8
+        )
+        np.testing.assert_allclose(
+            self._cov_array(cov), V_expected, rtol=1e-5, atol=1e-10
+        )
 
     @unittest.skipUnless(pynumero_ASL_available, "test requires libpynumero_ASL")
     def test_reduced_hessian_matches_closed_form_posterior(self):
