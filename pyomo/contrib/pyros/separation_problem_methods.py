@@ -1245,7 +1245,7 @@ def discrete_solve(
             )
         else:
             # since there are no state variables, we do not need
-            # a subsolver to solve the separation problem.
+            # a subsolver to solve the scenario simulation problem.
             # for cases where there are no second-stage variables
             # or state variables, this also protects against
             # subsolvers that do not allow models with zero
@@ -1257,7 +1257,7 @@ def discrete_solve(
                     value(get_dr_expression(separation_data.separation_model, ss_var))
                 )
 
-            # separation problem is 'solved'; finalize the results
+            # scenario simulation is 'solved'; finalize the results
             violating_param_realization, scaled_violations, found_violation = (
                 evaluate_ss_ineq_con_violations(
                     separation_data=separation_data,
