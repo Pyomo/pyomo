@@ -185,7 +185,7 @@ class SeparationSolveCallResults:
         True if subsolvers found to be unable to solve separation
         problem of interest, False otherwise.
     discrete_set_scenario_index : None or int, optional
-        If scenario-based (discrete) set used to solve the problem,
+        If a scenario-based (discrete) set used to solve the problem,
         index of `violating_param_realization` in the list of unique
         scenarios comprising the uncertainty set.
         If scenario-based set not used, pass None.
