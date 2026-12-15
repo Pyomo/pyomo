@@ -173,6 +173,21 @@ Optionally, solver options can be supplied, e.g.,
     >>> solver_options = {"max_iter": 6000}
     >>> pest = parmest.Estimator(exp_list, obj_function="SSE", solver_options=solver_options)
 
+The ``solver`` keyword argument selects the solver used for all solves. It is a
+solver name or a solver object; the default is ``SolverFactory('ipopt_v2')``
+(earlier versions used ``'ipopt'``). ``solver_options`` apply only to a solver
+given by name; set the options of a solver object on the object itself.
+``theta_est`` and ``cov_est`` also accept ``solver`` to override it for one call.
+The ``'reduced_hessian'`` covariance method always solves with Ipopt.
+
+.. doctest::
+    :skipif: not __import__('pyomo.contrib.parmest.parmest').contrib.parmest.parmest.parmest_available
+
+    >>> import pyomo.environ as pyo
+    >>> solver = pyo.SolverFactory("ipopt_v2")
+    >>> solver.options["max_iter"] = 6000
+    >>> pest = parmest.Estimator(exp_list, obj_function="SSE", solver=solver)
+
 Objective function
 ^^^^^^^^^^^^^^^^^^
 

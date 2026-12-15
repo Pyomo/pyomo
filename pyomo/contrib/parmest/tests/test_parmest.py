@@ -2426,6 +2426,29 @@ class TestEstimatorSolver(unittest.TestCase):
                 solver_options={"max_iter": 50},
                 solver=solver,
             )
+        # the same for a solver object given for one call
+        pest = parmest.Estimator(
+            self.exp_list, obj_function="SSE", solver_options={"max_iter": 50}
+        )
+        for call in (
+            lambda: pest.theta_est(solver=solver),
+            lambda: pest.cov_est(solver=solver),
+            lambda: parmest.compute_covariance_matrix(
+                self.exp_list,
+                "finite_difference",
+                obj_function=parmest.SSE,
+                theta_vals={"theta": 2.0},
+                step=1e-3,
+                solver=solver,
+                tee=False,
+                estimated_var=1.0,
+                solver_options={"max_iter": 50},
+            ),
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "solver_options can only be used with a solver name"
+            ):
+                call()
         self.assertEqual(dict(solver.options), {})
 
     def test_solver_name(self):

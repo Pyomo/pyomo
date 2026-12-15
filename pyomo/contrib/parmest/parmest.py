@@ -678,9 +678,7 @@ def _compute_jacobian(experiment, theta_vals, step, solver, tee, solver_options)
         param.fix(theta_vals[param.name])
 
     # re-solve the model with the estimated parameters
-    if isinstance(solver, str):
-        solver = _get_solver(solver, solver_options)
-
+    solver = _get_solver(solver, solver_options)
     results = _solve(solver, model, tee=tee)
     assert_optimal_termination(results)
 
@@ -785,7 +783,9 @@ def compute_covariance_matrix(
     regularization_weight: float, optional
         Weighting factor for the regularization term. Default is 1.0.
     solver_options: dict, optional
-        Dictionary of solver options to be passed for the finite difference calculations
+        Dictionary of solver options to be passed for the finite difference
+        calculations. Only for a solver given by name; with a solver object,
+        set the options on the object.
     Returns
     -------
     cov : pd.DataFrame
@@ -999,8 +999,7 @@ def _kaug_FIM(
     for param in model.unknown_parameters:
         param.fix(theta_vals[param.name])
 
-    if isinstance(solver, str):
-        solver = _get_solver(solver, solver_options)
+    solver = _get_solver(solver, solver_options)
     results = _solve(solver, model, tee=tee)
     assert_optimal_termination(results)
 
@@ -1670,10 +1669,9 @@ class Estimator:
             raise RuntimeError("k_aug no longer supported.")
         if solver is None:
             sol = self.solver
-        elif isinstance(solver, str):
-            sol = _get_solver(solver, self.solver_options)
         else:
-            sol = _get_solver(solver)
+            # the Estimator's solver_options apply only to a solver name
+            sol = _get_solver(solver, self.solver_options)
 
         # Solve model without loading solution values until the termination
         # condition has been checked.
@@ -1928,7 +1926,6 @@ class Estimator:
                             prior_FIM=cov_prior_FIM,
                             regularization_weight=cov_regularization_weight,
                             estimated_var=measurement_var,
-                            solver_options=self.solver_options,
                         )
                 elif all(item is not None for item in meas_error):
                     if cov_method == CovarianceMethod.reduced_hessian:
@@ -1955,7 +1952,6 @@ class Estimator:
                             tee=self.tee,
                             prior_FIM=cov_prior_FIM,
                             regularization_weight=cov_regularization_weight,
-                            solver_options=self.solver_options,
                         )
 
                 else:
@@ -2000,7 +1996,6 @@ class Estimator:
                             step=step,
                             solver=solver,
                             tee=self.tee,
-                            solver_options=self.solver_options,
                         )
                 else:
                     raise ValueError(
@@ -2070,7 +2065,9 @@ class Estimator:
         solver: str, OptSolver, LegacySolverWrapper, or SolverBase, optional
             Solver name, e.g., 'ipopt_v2', or a solver object, e.g.,
             ``SolverFactory('ipopt_v2')``, for this call only. Default is
-            None, which uses the Estimator's solver.
+            None, which uses the Estimator's solver. The Estimator's
+            ``solver_options`` are applied to a solver name; a solver object
+            raises ``ValueError`` if ``solver_options`` were given.
         return_values: list, optional
             List of Variable names, used to return values from the model
             for data reconciliation
@@ -2145,7 +2142,9 @@ class Estimator:
         solver : str, OptSolver, LegacySolverWrapper, or SolverBase, optional
             Solver name, e.g., 'ipopt_v2', or a solver object, e.g.,
             ``SolverFactory('ipopt_v2')``, for this call only. Default is
-            None, which uses the Estimator's solver.
+            None, which uses the Estimator's solver. The Estimator's
+            ``solver_options`` are applied to a solver name; a solver object
+            raises ``ValueError`` if ``solver_options`` were given.
             The 'reduced_hessian' method always solves with ipopt; for another
             solver, ``solver_options`` are used and a warning is logged
         step : float, optional
@@ -2159,10 +2158,9 @@ class Estimator:
         """
         if solver is None:
             solver = self.solver
-        elif isinstance(solver, str):
-            solver = _get_solver(solver, self.solver_options)
         else:
-            solver = _get_solver(solver)
+            # the Estimator's solver_options apply only to a solver name
+            solver = _get_solver(solver, self.solver_options)
 
         # check if the method input is a string
         if not isinstance(method, str):
