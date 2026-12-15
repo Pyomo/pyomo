@@ -38,6 +38,7 @@ from pyomo.contrib.pyros.util import (
     check_time_limit_reached,
     get_all_first_stage_eq_cons,
     write_subproblem,
+    get_dr_expression,
 )
 
 
@@ -1207,6 +1208,18 @@ def discrete_solve(
         if idx not in master_scenario_idxs
     ]
 
+    # update nonadjustable variables of the separation model
+    master_nadj_var_list = master_data.master_model.scenarios[
+        0, 0
+    ].all_nonadjustable_variables
+    sep_nadj_var_list = separation_data.separation_model.all_nonadjustable_variables
+    for sep_nadj_var, master_nadj_var in zip(sep_nadj_var_list, master_nadj_var_list):
+        sep_nadj_var.fix(master_nadj_var.value)
+
+    second_stage_vars = (
+        separation_data.separation_model.effective_var_partitioning.second_stage_variables
+    )
+
     solve_call_results_dict = {}
     for idx, scenario_idx in enumerate(scenario_idxs_to_separate):
         # fix uncertain parameters to scenario value
@@ -1221,16 +1234,51 @@ def discrete_solve(
             f" ({idx + 1} of {len(scenario_idxs_to_separate)} total)"
         )
 
-        # obtain separation problem solution
-        solve_call_results = solver_call_separation(
-            separation_data=separation_data,
-            master_data=master_data,
-            solve_globally=solve_globally,
-            ss_ineq_con_to_maximize=ss_ineq_con_to_maximize,
-            ss_ineq_cons_to_evaluate=ss_ineq_cons_to_evaluate,
-        )
-        solve_call_results.discrete_set_scenario_index = scenario_idx
+        if separation_data.separation_model.effective_var_partitioning.state_variables:
+            # solve separation problem
+            solve_call_results = solver_call_separation(
+                separation_data=separation_data,
+                master_data=master_data,
+                solve_globally=solve_globally,
+                ss_ineq_con_to_maximize=ss_ineq_con_to_maximize,
+                ss_ineq_cons_to_evaluate=ss_ineq_cons_to_evaluate,
+            )
+        else:
+            # since there are no state variables, we do not need
+            # a subsolver to solve the separation problem.
+            # for cases where there are no second-stage variables
+            # or state variables, this also protects against
+            # subsolvers that do not allow models with zero
+            # unfixed variables
+
+            # use the decision rules to compute the second-stage variables
+            for ss_var in second_stage_vars:
+                ss_var.set_value(
+                    value(get_dr_expression(separation_data.separation_model, ss_var))
+                )
+
+            # separation problem is 'solved'; finalize the results
+            violating_param_realization, scaled_violations, found_violation = (
+                evaluate_ss_ineq_con_violations(
+                    separation_data=separation_data,
+                    ss_ineq_con_to_maximize=ss_ineq_con_to_maximize,
+                    ss_ineq_cons_to_evaluate=ss_ineq_cons_to_evaluate,
+                )
+            )
+            solve_call_results = SeparationSolveCallResults(
+                solved_globally=True,
+                results_list=[],
+                scaled_violations=scaled_violations,
+                violating_param_realization=violating_param_realization,
+                auxiliary_param_values=[],
+                variable_values=ComponentMap(),
+                found_violation=found_violation,
+                time_out=check_time_limit_reached(separation_data.timing, config),
+                subsolver_error=False,
+                backup_solver_used=False,
+            )
         solve_call_results_dict[scenario_idx] = solve_call_results
+        solve_call_results.discrete_set_scenario_index = scenario_idx
 
         # halt at first encounter of unacceptable termination
         termination_not_ok = solve_call_results.time_out
