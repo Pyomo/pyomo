@@ -2594,13 +2594,12 @@ class Estimator:
         Likelihood ratio test to identify theta values within a confidence
         region using the :math:`\chi^2` distribution
 
-        For unregularized SSE, the unknown common Gaussian variance is
-        profiled out. For SSE_weighted, the measurement variances are treated
-        as known; with L2 regularization the region is a posterior region.
-        Custom objectives use the historical SSE approximation, assuming one
-        independent scalar residual per experiment. With nonzero
-        regularization, only SSE_weighted is supported (as in
-        profile_likelihood).
+        For SSE, the unknown common Gaussian variance is profiled out. For
+        SSE_weighted, the measurement variances are known; with L2
+        regularization the region is a posterior region. Custom objectives use
+        the historical SSE approximation, assuming one scalar residual per
+        experiment. SSE and custom objectives do not support a nonzero
+        regularization weight.
 
         Parameters
         ----------
