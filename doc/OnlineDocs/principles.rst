@@ -6,9 +6,9 @@ Development Principles
 The Pyomo development team follows a set of development principles.
 In order to promote overall transparency, this page is intended to document
 those principles to the best of our ability, for users and potential
-contributors alike. Please also review Pyomo's recent publication
+contributors alike. Please also review Pyomo's publication [MHJ+25]_
 on the history of its development for a holistic view into the changes
-of these principles over time [MHJ+25]_.
+of these principles over time.
 
 .. contents::
    :depth: 2
@@ -25,7 +25,7 @@ Pyomo book [PyomoBookIII]_ ("The Book") as our public API commitment.
 The interfaces and APIs appearing in The Book
 will be supported (although possibly in a deprecated form) until
 the next major Pyomo release, which will generally coincide with a
-new edition of the book.
+new edition of The Book.
 
 This commitment ensures that teaching materials, training resources, and
 long-term codebases built following those examples will remain valid across an
@@ -35,8 +35,8 @@ Core APIs
 +++++++++
 
 Functionality that is part of the Pyomo source tree but not explicitly
-included in the book is also expected to be stable if it resides outside
-the ``pyomo.addons``, ``pyomo.devel``, and ``pyomo.unsupported`` namespaces.
+included in The Book is also expected to be stable if it resides outside
+the :mod:`pyomo.addons`, :mod:`pyomo.devel`, and :mod:`pyomo.unsupported` namespaces.
 This functionality is referred to as "core" by the Pyomo development team.
 
 When changes to core APIs become necessary, we will endeavor to follow one
@@ -67,31 +67,31 @@ adapt gradually without abrupt breakage.
 Stable Extensions
 +++++++++++++++++
 
-The ``pyomo.addons`` namespace contains extensions that are intended to be
+The :mod:`pyomo.addons` namespace contains extensions that are intended to be
 **mostly stable and reliable for downstream use**, while remaining
 outside the Pyomo core.
 
-Functionality in ``pyomo.addons`` is expected to follow Pyomo's coding,
+Functionality in :mod:`pyomo.addons` is expected to follow Pyomo's coding,
 testing, documentation, and backward-compatibility standards. While not
 held to the same guarantees as core APIs or Book-published interfaces,
-users should be able to rely on ``pyomo.addons`` functionality across
+users should be able to rely on :mod:`pyomo.addons` functionality across
 minor Pyomo releases.
 
 Experimental Functionality
 ++++++++++++++++++++++++++
 
-The ``pyomo.devel`` namespace contains experimental or rapidly evolving
+The :mod:`pyomo.devel` namespace contains experimental or rapidly evolving
 functionality intended for active research, prototyping, and early-stage
 development.
 
-APIs under ``pyomo.devel`` may change or be removed between releases
+APIs under :mod:`pyomo.devel` may change or be removed between releases
 without deprecation warnings. Users should not rely on functionality in
 this namespace for production workflows.
 
 Unsupported Functionality
 +++++++++++++++++++++++++
 
-The ``pyomo.unsupported`` namespace contains code that no longer has an
+The :mod:`pyomo.unsupported` namespace contains code that no longer has an
 active maintainer or future development plans.
 
 Functionality under this namespace may not work and is **NOT** routinely
@@ -102,13 +102,13 @@ Historical Note
 ^^^^^^^^^^^^^^^
 
 Earlier versions of Pyomo placed all experimental and non-core
-functionality under a single namespace, ``pyomo.contrib``. While this
+functionality under a single namespace, :mod:`pyomo.contrib`. While this
 approach enabled rapid sharing of new modeling tools and research code,
 it made it difficult for users to distinguish between stable,
 maintained functionality and experimental or unsupported features.
 
-The new namespace structure (``pyomo.addons``, ``pyomo.devel``, and
-``pyomo.unsupported``) has been introduced to provide clearer signals about
+The new namespace structure (:mod:`pyomo.addons`, :mod:`pyomo.devel`, and
+:mod:`pyomo.unsupported`) has been introduced to provide clearer signals about
 stability, maintenance expectations, and compatibility guarantees, while
 preserving Pyomo's long-standing support for community-driven development.
 
@@ -147,19 +147,20 @@ Pyomo test harness (``pytest pyomo``) must run without error/failure if any
 optional dependencies are missing (except for the dependencies required by
 the ``tests`` :ref:`dependency group <dependency_groups>`).
 
-Pyomo makes extensive use of :py:func:`attempt_import()` to support the
+Pyomo makes extensive use of
+:py:func:`~pyomo.common.dependencies.attempt_import()` to support the
 standardized and convenient use of optional dependencies. Further, many
 common dependencies are directly importable through
-``pyomo.common.dependencies`` without immediately triggering the dependency
-import; for example::
+``pyomo.common.dependencies`` without immediately triggering the
+dependency import; for example::
 
    # Importing numpy from dependencies does not trigger the import
    from pyomo.common.dependencies import numpy as np, numpy_available
-   
+
    # but testing the availability or using the module will trigger the import
    if numpy_available:
       a = np.array([1, 2, 3])
-   
+
 
 .. _dependency_groups:
 
@@ -218,9 +219,12 @@ There are a variety of long-standing conventions that have become standard
 across the project. This list will be amended as conventions come up, so please
 refer to it regularly for updates:
 
+General principles
+++++++++++++++++++
+
 * **Fail loudly:** Silent failure is strongly discouraged. Code should
   defensively guard against unexpected or unsupported cases and raise
-  explicit exceptions (e.g., ``NotImplementedError``) rather than silently
+  explicit exceptions (e.g., :class:`NotImplementedError`) rather than silently
   producing incorrect or ambiguous results. Some of the most difficult
   Pyomo bugs to diagnose arise from silently incorrect mathematics.
 
@@ -229,55 +233,66 @@ refer to it regularly for updates:
   assumptions being made and fail loudly when those assumptions are
   violated.
 
-* **Print statements:** Avoid printing or writing directly to ``stdout``. Pyomo is a
-  library, not an application, and copious output can interfere with downstream
-  tools and workflows. Use the appropriate logger instead. Print
-  information only when the user has enabled or requested it.
+* **Don't confuse assert for raise:** Use Python's :ref:`assert <assert>`
+  primarily for defensive coding during development.  Remember that
+  running ``python -O`` will *skip* all assert statements, so checks that
+  validate input should generally :ref:`raise <raise>` exceptions instead.
 
-* **Logging:** Use Python's ``logging`` framework for diagnostic and
-  informational output. Loggers should generally be created using
-  ``logging.getLogger(__name__)`` to ensure messages are properly scoped
-  and can be enabled or filtered at the module or package level.
+* **Avoid code duplication:** Repeated or copy-pasted code is strongly
+  discouraged. Duplication increases maintenance burden and often leads
+  to inconsistent behavior. When code patterns begin to repeat,
+  contributors are encouraged to refactor common functionality or
+  discuss design alternatives with the core development team.
 
-* **Active components define the model:** Pyomo models are defined as the
-  set of *active* components reachable from the root ``Block``. Not all
-  modeling objects are active components (notably, ``Var`` objects are
-  not). Algorithms and writers should respect this distinction when
-  traversing or interpreting models.
+* **Naming conventions:** Follow PEP 8 naming conventions, including
+  descriptive ``snake_case`` for functions and variables and
+  ``PascalCase`` for classes. Functions should generally be named as verb
+  phrases, while classes should be noun-like representations of concepts.
 
-* **Avoid iterating over variables directly:** Direct iteration over
-  variables using ``m.component_data_objects(Var, ...)`` is rarely
-  appropriate, as it returns all variables declared on the model
-  hierarchy regardless of their mathematical relevance. When gathering
-  variables associated with a model formulation, prefer utilities such as
-  ``get_vars_from_components`` with ``Constraint`` or
-  ``(Constraint, Objective)`` as the component types.
+* **URLs:** All links in code, comments, and documentation must use ``https``
+  rather than ``http`` wherever possible.
 
-* **Writers must validate component types:** Writers and solver-facing
-  infrastructure should explicitly detect and warn about active
-  Pyomo components they do not recognize. Pyomo supports extended
-  modeling environments (e.g., DAE and GDP), and silently ignoring
-  unexpected structures can result in invalid solver input. The utility
-  ``categorize_valid_components`` in ``pyomo.repn.util`` may be used to
-  assist with this validation.
+* **Keep comments concise and curated**: Humans are reading every comment on every
+  PR and issue. Help us out by keeping comments short and direct.
 
-* **Do not use names as identifiers:** Component names and strings should
-  generally not be used to track Pyomo components within algorithms or
-  writers. Names are not guaranteed to be unique or stable across model
-  transformations. Prefer data structures from
-  ``pyomo.common.collections`` that support using components directly as
-  keys.
+* **Honor the spirit of private APIs**: Code should avoid references to
+  private attributes and methods (indicated by names beginning with an
+  underscore [``_``]) outside the module where they are defined.  This
+  includes in tests, which should not access / rely on private APIs,
+  with the exception of tests that explicitly test the private API
+  itself.
 
-* **Environment imports:** Import the main Pyomo environment as  
+* **Full commit history:** We do **not** squash-merge Pull Requests,
+  preferring to retain the entire commit history.
+
+* **Pull Request names:** Pull Request titles are added to the
+  CHANGELOG and the release notes. Update PR titles so that they match
+  the *current* intent and scope of the PR.  The Pyomo development team
+  reserves the right to alter titles as appropriate to ensure they fit
+  the look and feel of other titles in the CHANGELOG.
+
+* **File headers:** Every ``.py`` file must begin with the standard Pyomo
+  copyright header:
+
+  .. literalinclude:: ../../pyomo/addons/__init__.py
+     :language: text
+
+  Update the year range as appropriate when modifying files.
+
+Coding principles
++++++++++++++++++
+
+* **Environment imports:** Import the main Pyomo environment as
   ``import pyomo.environ as pyo``. Avoid all uses of ``import *``.
 
 * **Export lists:** Do not define ``__all__`` in modules.
   Public symbols are determined by naming and documentation, not explicit lists.
 
-* **Circular imports:** Make every effort to avoid circular imports. When
-  circular imports are absolutely necessary, leverage :py:func:`attempt_import()`
-  to explicitly break the cycle. To help with this, some module namespaces
-  have additional requirements:
+* **Circular imports:** Make every effort to avoid circular
+  imports. When circular imports are absolutely necessary, leverage
+  :py:func:`~pyomo.common.dependencies.attempt_import()` to explicitly
+  break the cycle. To help with this, some module namespaces have
+  additional requirements:
 
   * ``pyomo.common``: modules within :py:mod:`pyomo.common` *must* not
     import *any* Pyomo modules outside of :py:mod:`pyomo.common`
@@ -288,32 +303,55 @@ refer to it regularly for updates:
     import modules outside of :py:mod:`pyomo.common`,
     :py:mod:`pyomo.core.expr`, or :py:mod:`pyomo.core.base`.
 
-* **Naming conventions:** Follow PEP 8 naming conventions, including
-  descriptive ``snake_case`` for functions and variables and
-  ``PascalCase`` for classes. Functions should generally be named as verb
-  phrases, while classes should be noun-like representations of concepts.
+* **Print statements:** Avoid printing or writing directly to
+  :data:`sys.stdout`. Pyomo is a library, not an application, and
+  copious output can interfere with downstream tools and workflows. Use
+  the appropriate logger instead. Print information only when the user
+  has enabled or requested it.
 
-* **Avoid code duplication:** Repeated or copy-pasted code is strongly
-  discouraged. Duplication increases maintenance burden and often leads
-  to inconsistent behavior. When code patterns begin to repeat,
-  contributors are encouraged to refactor common functionality or
-  discuss design alternatives with the core development team.
+* **Logging:** Use Python's :mod:`logging` framework for diagnostic and
+  informational output. Loggers should generally be created using
+  ``logging.getLogger(__name__)`` to ensure messages are properly scoped
+  and can be enabled or filtered at the module or package level.
 
-* **URLs:** All links in code, comments, and documentation must use ``https`` 
-  rather than ``http`` wherever possible.
+* **Avoid the use of `mock`**: We do not allow the use of
+  :mod:`unittest.mock` in our unit tests unless the developer can
+  provide solid justification as to its necessity. We have observed that
+  AI-generated unit tests excessively use :mod:`~unittest.mock` to write
+  weak tests that ignore the broader context of the code being tested.
+  Instead, we encourage software designs that support direct testing
+  wherever possible.
 
-* **File headers:** Every ``.py`` file must begin with the standard Pyomo
-  copyright header:
+Working with Pyomo models
++++++++++++++++++++++++++
 
-  .. literalinclude:: ../../pyomo/addons/__init__.py
-     :language: text
+* **Active components define the model:** Pyomo models are defined as
+  the set of *active* components reachable from the root
+  :class:`~pyomo.core.base.block.Block`. Not all modeling objects are
+  active components (notably, :class:`~pyomo.core.base.var.Var` objects
+  are not). Algorithms, transformations, and writers should respect this
+  distinction when traversing or interpreting models.
 
-  Update the year range as appropriate when modifying files.
+* **Avoid iterating over variables directly:** Direct iteration over
+  variables using ``m.component_data_objects(Var, ...)`` is rarely
+  appropriate, as it returns all variables declared on the model
+  hierarchy regardless of their mathematical relevance. When gathering
+  variables associated with a model formulation, prefer utilities such
+  as :func:`~pyomo.util.vars_from_expressions.get_vars_from_components`
+  with ``Constraint`` or ``(Constraint, Objective)`` as the component
+  types.
 
-* **Full commit history:** We do **not** squash-merge Pull Requests,
-  preferring to retain the entire commit history.
+* **Writers must validate component types:** Writers and solver-facing
+  infrastructure should explicitly detect and warn about active Pyomo
+  components they do not recognize. Pyomo supports extended modeling
+  environments (e.g., DAE and GDP), and silently ignoring unexpected
+  structures can result in invalid solver input. The
+  :func:`~pyomo.repn.util.categorize_valid_components` utility may be
+  used to assist with this validation.
 
-* **Pull Request naming:** Pull Request titles are added to the CHANGELOG
-  and the release notes. The Pyomo development team reserves the right to
-  alter titles as appropriate to ensure they fit the look and feel of
-  other titles in the CHANGELOG.
+* **Do not use names as identifiers:** Component names and strings should
+  generally not be used to track Pyomo components within algorithms or
+  writers. Names are not guaranteed to be unique or stable across model
+  transformations. Prefer data structures from
+  :mod:`pyomo.common.collections` that support using components directly as
+  keys.
