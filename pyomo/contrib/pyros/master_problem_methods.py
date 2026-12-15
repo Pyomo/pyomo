@@ -604,7 +604,7 @@ def get_master_dr_degree(master_data):
     if nom_scenario_blk.first_stage.dr_dependent_equality_cons:
         return master_data.config.decision_rule_order
 
-    if not len(nom_scenario_blk.first_stage.decision_rule_vars):
+    if not nom_scenario_blk.first_stage.decision_rule_vars:
         return 0
 
     scenario_blks = master_data.master_model.scenarios
