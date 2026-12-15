@@ -1271,7 +1271,9 @@ def discrete_solve(
                 scaled_violations=scaled_violations,
                 violating_param_realization=violating_param_realization,
                 auxiliary_param_values=[],
-                variable_values=ComponentMap(),
+                variable_values=ComponentMap(
+                    (var, var.value) for var in second_stage_vars
+                ),
                 found_violation=found_violation,
                 time_out=check_time_limit_reached(separation_data.timing, config),
                 subsolver_error=False,
