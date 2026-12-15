@@ -1032,7 +1032,8 @@ class Estimator:
         ``regularization="L2"``. Default is 1.0.
         The regularization term is added once, not once per experiment.
         (Earlier versions added it once per experiment, so with more than
-        one experiment, estimates, objective values and covariances change.) The objective returned by ``theta_est`` is
+        one experiment, estimates, objective values and covariances change.)
+        The objective returned by ``theta_est`` is
         (data term + regularization term) / number of experiments.
         With ``obj_function="SSE"``, the penalty is weighed against unscaled
         residuals (as if sigma = 1) and a warning is logged; use
