@@ -1501,8 +1501,9 @@ class BoxSet(UncertaintySet):
         if fixed_coord_vals is None:
             fixed_coord_vals = {}
         fixed_coords = list(fixed_coord_vals.keys())
+        fixed_coords_set = set(fixed_coords)
         unfixed_coords = list(
-            filter(lambda idx: idx not in set(fixed_coords), range(self.dim))
+            filter(lambda idx: idx not in fixed_coords_set, range(self.dim))
         )
         lower_bounds, upper_bounds = self.bounds[:, 0], self.bounds[:, 1]
         return (
@@ -1974,14 +1975,16 @@ class CardinalitySet(UncertaintySet):
         if fixed_coord_vals is None:
             fixed_coord_vals = {}
         fixed_coords = list(fixed_coord_vals.keys())
+        fixed_coords_set = set(fixed_coords)
         unfixed_coords = list(
-            filter(lambda idx: idx not in set(fixed_coords), range(self.dim))
+            filter(lambda idx: idx not in fixed_coords_set, range(self.dim))
         )
+        unfixed_coords_set = set(unfixed_coords)
         aux_vals = self.compute_auxiliary_uncertain_param_vals(
             point=[
                 (
                     self.origin[idx]
-                    if idx in set(unfixed_coords)
+                    if idx in unfixed_coords_set
                     else fixed_coord_vals[idx]
                 )
                 for idx in range(self.dim)
@@ -2653,9 +2656,10 @@ class BudgetSet(UncertaintySet):
         if fixed_coord_vals is None:
             fixed_coord_vals = {}
         fixed_coords = list(fixed_coord_vals.keys())
+        fixed_coords_set = set(fixed_coords)
         fixed_coord_vals_arr = np.array(list(fixed_coord_vals.values()))
         unfixed_coords = list(
-            filter(lambda idx: idx not in set(fixed_coords), range(self.dim))
+            filter(lambda idx: idx not in fixed_coords_set, range(self.dim))
         )
         is_unfixed_budget_mat_row_zeros = np.all(
             self.budget_membership_mat[:, unfixed_coords] == 0, axis=1
@@ -3431,8 +3435,9 @@ class AxisAlignedEllipsoidalSet(UncertaintySet):
         is_fixed_nonzero_half_len = np.logical_and(
             self.half_lengths > 0, np.isin(np.arange(self.dim), fixed_coords)
         )
+        fixed_coords_set = set(fixed_coords)
         unfixed_coords = list(
-            filter(lambda idx: idx not in set(fixed_coords), range(self.dim))
+            filter(lambda idx: idx not in fixed_coords_set, range(self.dim))
         )
         return (
             # slice is nonempty:
@@ -3901,9 +3906,10 @@ class EllipsoidalSet(UncertaintySet):
             return self.scale >= UNCERTAINTY_SET_MEASURE_TOL
 
         fixed_coords = list(fixed_coord_vals.keys())
+        fixed_coords_set = set(fixed_coords)
         fixed_coord_vals_arr = np.array(list(fixed_coord_vals.values()))
         unfixed_coords = list(
-            filter(lambda idx: idx not in set(fixed_coords), range(self.dim))
+            filter(lambda idx: idx not in fixed_coords_set, range(self.dim))
         )
 
         inv_shape_cho_factor, lower = sp.linalg.cho_factor(
