@@ -83,12 +83,6 @@ else:
 
 _scip = SolverFactory('scip')
 scip_available = _scip.available(exception_flag=False)
-if scip_available:
-    scip_license_is_valid = _scip.license_is_valid()
-    scip_version = _scip.version()
-else:
-    scip_license_is_valid = False
-    scip_version = (0, 0, 0)
 
 
 def bounded_and_nonempty_check(test, unc_set):
@@ -3053,9 +3047,7 @@ class TestEllipsoidalSet(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, ".*to match the set dimension.*"):
             eset.point_in_set([1, 2, 3, 4])
 
-    @unittest.skipUnless(
-        scip_available and scip_license_is_valid, "SCIP is not available and licensed."
-    )
+    @unittest.skipUnless(scip_available, "SCIP is not available.")
     def test_compute_exact_parameter_bounds(self):
         """
         Test parameter bounds computations give expected results.
