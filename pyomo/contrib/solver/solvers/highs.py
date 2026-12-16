@@ -358,7 +358,10 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
             for key, option in options.items():
                 self._solver_model.setOptionValue(key, option)
             timer.start('optimize')
-            if self.version()[:2] >= (1, 8):
+            if (
+                self.version() >= (1, 8)
+                and not self._solver_model.HandleKeyboardInterrupt
+            ):
                 self._solver_model.HandleKeyboardInterrupt = True
             self._solver_model.run()
             timer.stop('optimize')

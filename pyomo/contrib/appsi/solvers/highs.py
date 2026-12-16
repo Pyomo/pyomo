@@ -275,7 +275,10 @@ class Highs(PersistentBase, PersistentSolver):
             if config.warmstart:
                 self._warm_start()
             timer.start('optimize')
-            if self.version()[:2] >= (1, 8):
+            if (
+                self.version() >= (1, 8)
+                and not self._solver_model.HandleKeyboardInterrupt
+            ):
                 self._solver_model.HandleKeyboardInterrupt = True
             self._solver_model.run()
             timer.stop('optimize')
