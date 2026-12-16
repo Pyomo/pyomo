@@ -1117,10 +1117,6 @@ class Estimator:
             self.theta_ref = None
             self.regularization_weight = None
         elif self.regularization == RegularizationType.L2:
-            if self.obj_function is None:
-                raise ValueError(
-                    "obj_function must be provided when regularization='L2'."
-                )
             if prior_FIM is None:
                 raise ValueError("prior_FIM must be provided when regularization='L2'.")
             _validate_prior_FIM(prior_FIM, require_psd=True)
@@ -1413,6 +1409,8 @@ class Estimator:
         # is set to theta_vals, so theta_ref=None uses the initialized values.
         if self.regularization is None:
             l2_penalty = 0
+        elif self.obj_function is None:
+            raise ValueError("obj_function must be provided when regularization='L2'.")
         else:
             l2_penalty = _calculate_L2_penalty(
                 model.exp_scenarios[0],

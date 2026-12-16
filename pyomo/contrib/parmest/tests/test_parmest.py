@@ -1825,8 +1825,10 @@ class TestRegularizationCore(unittest.TestCase):
             columns=["theta0", "theta1"],
         )
 
+        # building the Estimator is allowed; building the objective is not
+        pest = parmest.Estimator(exp_list, regularization="L2", prior_FIM=prior_fim)
         with pytest.raises(ValueError, match="obj_function must be provided"):
-            parmest.Estimator(exp_list, regularization="L2", prior_FIM=prior_fim)
+            pest.theta_est()
 
     def test_l2_with_sse_warns_sigma_one(self):
         exp_list = [self.LinearExperiment(1.0, 1.0)]
