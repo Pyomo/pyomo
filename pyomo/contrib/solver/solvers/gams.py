@@ -229,7 +229,9 @@ class GAMS(SolverBase):
         version = tuple(int(i) for i in version.split('.'))
 
         # TBD: does this also catch Community licenses?
-        if "GAMS Demo" in res.stdout:
+        if re.search(r"\b(expired|cannot be validated)\b", res.stdout):
+            avail = Availability.BadLicense
+        elif "GAMS Demo" in res.stdout:
             avail = Availability.LimitedLicense
         else:
             avail = Availability.FullLicense
