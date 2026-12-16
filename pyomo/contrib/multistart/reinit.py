@@ -9,6 +9,7 @@
 
 """Helper functions for variable reinitialization."""
 
+import enum
 import logging
 
 logger = logging.getLogger('pyomo.contrib.multistart')
@@ -46,12 +47,32 @@ def linspace(lower, upper, n):
     return [lower + x * (upper - lower) / (n - 1) for x in range(n)]
 
 
+class Strategy(enum.Enum):
+    """Restart strategy: how the starting point of each new start is chosen."""
+
+    rand = 'rand'
+    "Sampled point between the variable bounds."
+
+    midpoint_guess_and_bound = 'midpoint_guess_and_bound'
+    "Midpoint between the current value and the farthest bound."
+
+    rand_guess_and_bound = 'rand_guess_and_bound'
+    "Sampled point between the current value and the farthest bound."
+
+    rand_distributed = 'rand_distributed'
+    "Sampled choice among evenly distributed values between the bounds."
+
+    midpoint = 'midpoint'
+    """Midpoint between the bounds. Every start is the same point, so more
+    than one iteration does not help."""
+
+
 strategies = {
-    "rand": rand,
-    "midpoint_guess_and_bound": midpoint_guess_and_bound,
-    "rand_guess_and_bound": rand_guess_and_bound,
-    "rand_distributed": rand_distributed,
-    "midpoint": simple_midpoint,
+    Strategy.rand: rand,
+    Strategy.midpoint_guess_and_bound: midpoint_guess_and_bound,
+    Strategy.rand_guess_and_bound: rand_guess_and_bound,
+    Strategy.rand_distributed: rand_distributed,
+    Strategy.midpoint: simple_midpoint,
 }
 
 

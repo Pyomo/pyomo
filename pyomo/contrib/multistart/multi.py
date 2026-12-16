@@ -8,22 +8,25 @@
 # ____________________________________________________________________________________
 
 
+import datetime
+import enum
 import logging
+import random
 
 from pyomo.common.config import (
+    ConfigDict,
     ConfigValue,
-    In,
+    InEnum,
+    IsInstance,
     document_class_CONFIG,
     document_configdict,
 )
 
 from typing import Any, Optional
-import datetime
 
 from pyomo.common.timing import HierarchicalTimer, default_timer
-from pyomo.common.dependencies import numpy as np
 from pyomo.contrib.multistart.high_conf_stop import should_stop
-from pyomo.contrib.multistart.reinit import reinitialize_variables, strategies
+from pyomo.contrib.multistart.reinit import Strategy, reinitialize_variables
 from pyomo.core import Objective, Constraint, Var, minimize
 from pyomo.contrib.solver.common.base import SolverBase
 from pyomo.contrib.solver.common.config import SolverConfig
@@ -41,6 +44,35 @@ from pyomo.common.dependencies.scipy import stats
 from pyomo.core.staleflag import StaleFlagManager
 
 logger = logging.getLogger('pyomo.contrib.multistart')
+
+
+class SamplingMethod(enum.Enum):
+    """How the sampled restart strategies draw their starting points."""
+
+    random_uniform = 'random_uniform'
+    "Independent uniform random points."
+
+    latin_hypercube = 'latin_hypercube'
+    """One Latin hypercube design with one point per iteration, so it needs a
+    fixed number of iterations."""
+
+    sobol_sampling = 'sobol_sampling'
+    "A scrambled Sobol sequence, best when the number of iterations is a power of 2."
+
+
+def _subsolver_domain(val):
+    """Accept a solver name for SolverFactory or a solver object."""
+    if isinstance(val, str):
+        return SolverFactory(val)
+    if isinstance(val, SolverBase):
+        return val
+    raise TypeError(
+        f"Unrecognized subsolver {val!r} with type {type(val).__name__}. "
+        "Expected a solver name for SolverFactory or a solver object."
+    )
+
+
+_subsolver_domain.domain_name = lambda: 'str | SolverBase'
 
 
 @document_configdict()
@@ -64,33 +96,26 @@ class MultistartConfig(SolverConfig):
         self.strategy = self.declare(
             "strategy",
             ConfigValue(
-                default="rand",
-                domain=In(strategies.keys()),
-                description="Specify the restart strategy. Defaults to rand.",
-                doc="""Specify the restart strategy.
-
-            - "rand": random choice between variable bounds
-            - "midpoint_guess_and_bound": midpoint between current value and farthest bound
-            - "rand_guess_and_bound": random choice between current value and farthest bound
-            - "rand_distributed": random choice among evenly distributed values
-            - "midpoint": exact midpoint between the bounds. If using this option, multiple iterations are useless.
-            """,
+                default=Strategy.rand,
+                domain=InEnum(Strategy),
+                description="Restart strategy. See "
+                ":class:`~pyomo.contrib.multistart.reinit.Strategy`.",
             ),
         )
         self.subsolver = self.declare(
             "subsolver",
             ConfigValue(
-                default=None,
-                description="Solver to use. If None, defaults to ipopt. "
-                "Accepts solver names as strings or solver objects.",
+                default='ipopt',
+                domain=_subsolver_domain,
+                description="Solver for each start: a solver name for "
+                "SolverFactory or a solver object.",
             ),
         )
         self.subsolver_args = self.declare(
             "subsolver_args",
             ConfigValue(
                 default={},
-                description="Dictionary of keyword arguments to pass to the chosen solver. "
-                "Default subsolver is 'ipopt'.",
+                description="Dictionary of keyword arguments to pass to the subsolver.",
             ),
         )
         self.iterations = self.declare(
@@ -101,26 +126,47 @@ class MultistartConfig(SolverConfig):
                 "If -1 is specified, the high confidence stopping rule will be used",
             ),
         )
-        self.stopping_mass = self.declare(
+        self.strategy_options = self.declare(
+            "strategy_options",
+            ConfigDict(
+                description="Options that apply only to particular strategies.",
+                doc="""Options that apply only to particular strategies. These
+            are the settings of the high confidence stopping rule
+            (iterations = -1), which requires the rand strategy.""",
+            ),
+        )
+        self.strategy_options.declare(
             "stopping_mass",
             ConfigValue(
                 default=0.5,
                 description="Maximum allowable estimated missing mass of optima.",
                 doc="""Maximum allowable estimated missing mass of optima for the
-            high confidence stopping rule, only used with the random strategy.
-            The lower the parameter, the stricter the rule.
+            high confidence stopping rule. The lower the parameter, the stricter the rule.
             Value bounded in (0, 1].""",
             ),
         )
-        self.stopping_delta = self.declare(
+        self.strategy_options.declare(
             "stopping_delta",
             ConfigValue(
                 default=0.5,
                 description="1 minus the confidence level required for the stopping rule.",
-                doc="""1 minus the confidence level required for the stopping rule for the
-            high confidence stopping rule, only used with the random strategy.
-            The lower the parameter, the stricter the rule.
+                doc="""1 minus the confidence level required for the high
+            confidence stopping rule. The lower the parameter, the stricter the rule.
             Value bounded in (0, 1].""",
+            ),
+        )
+        self.strategy_options.declare(
+            "HCS_max_iterations",
+            ConfigValue(
+                default=1000,
+                description="Maximum number of iterations before interrupting the high confidence stopping rule.",
+            ),
+        )
+        self.strategy_options.declare(
+            "HCS_tolerance",
+            ConfigValue(
+                default=0,
+                description="Tolerance on HCS objective value equality. Defaults to Python float equality precision.",
             ),
         )
         self.suppress_unbounded_warning = self.declare(
@@ -129,20 +175,6 @@ class MultistartConfig(SolverConfig):
                 default=False,
                 domain=bool,
                 description="True to suppress warning for skipping unbounded variables.",
-            ),
-        )
-        self.HCS_max_iterations = self.declare(
-            "HCS_max_iterations",
-            ConfigValue(
-                default=1000,
-                description="Maximum number of iterations before interrupting the high confidence stopping rule.",
-            ),
-        )
-        self.HCS_tolerance = self.declare(
-            "HCS_tolerance",
-            ConfigValue(
-                default=0,
-                description="Tolerance on HCS objective value equality. Defaults to Python float equality precision.",
             ),
         )
         self.break_on_solution = self.declare(
@@ -155,20 +187,12 @@ class MultistartConfig(SolverConfig):
         self.sampling_method = self.declare(
             "sampling_method",
             ConfigValue(
-                default="random_uniform",
-                description="Method for sampling random starting points for reinitialization step. "
-                "Supported options are 'random_uniform', 'latin_hypercube', and 'sobol_sampling'. ",
-                doc="""Method for sampling the starting points.
-
-            - "random_uniform": independent uniform points
-            - "latin_hypercube": one Latin hypercube design with one point per
-              iteration, so it needs a fixed number of iterations
-            - "sobol_sampling": a scrambled Sobol sequence, best when the number
-              of iterations is a power of 2
-
-            The high confidence stopping rule (iterations = -1) requires
-            "random_uniform".
-            """,
+                default=SamplingMethod.random_uniform,
+                domain=InEnum(SamplingMethod),
+                description="Method for sampling the starting points. See "
+                ":class:`~pyomo.contrib.multistart.multi.SamplingMethod`. "
+                "The high confidence stopping rule (iterations = -1) requires "
+                "random_uniform.",
             ),
         )
         self.seed = self.declare(
@@ -182,8 +206,9 @@ class MultistartConfig(SolverConfig):
             "rng",
             ConfigValue(
                 default=None,
-                description="Random number generator for reproducibility in random "
-                "sampling methods. Preferred over seed.",
+                domain=IsInstance(random.Random),
+                description="Random number generator (random.Random) for "
+                "reproducibility in random sampling methods. Preferred over seed.",
             ),
         )
 
@@ -237,45 +262,27 @@ class MultiStart(SolverBase):
     def __init__(self, **kwds: Any) -> None:
         super().__init__(**kwds)
 
+        # The default subsolver object is built once on the class CONFIG,
+        # so every instance would share it. Give each instance its own, so
+        # that changing its settings does not change other instances.
+        if self.config.subsolver is self.CONFIG.subsolver:
+            self.config.subsolver = self.config.subsolver.name
+
         # Reset defaults for solver settings
-        self._subsolver = None
         self.remaining_time_limit = None
         self._timing_lim = False
-
-    def _resolve_subsolver(self, subsolver):
-        if subsolver is None:
-            subsolver = "ipopt"
-
-        if isinstance(subsolver, str):
-            solver = SolverFactory(subsolver)
-        elif isinstance(subsolver, SolverBase):
-            solver = subsolver
-        else:
-            raise TypeError(
-                f"Unrecognized subsolver {subsolver} with type {type(subsolver)}. "
-                "Accepted subsolvers are either strings for SolverFactory or configured solver objects."
-            )
-
-        return solver
 
     def available(self):
         """Check if solver is available.
 
-        The multistart solver wrapper should always be available,
-        but the subsolver may not. Checking the subsolver availability.
+        The multistart wrapper itself is always available; it can run
+        only when its subsolver is, so report the subsolver availability.
         """
-        try:
-            solver = self._resolve_subsolver(self.config.subsolver)
-        except TypeError:
-            return False
-        return solver.available()
+        return self.config.subsolver.available()
 
     def version(self):
         """Get solver version."""
-        # Original implementation: 0.1.0
-        # Current implementation: 0.2.0
-        current = (0, 2, 0)
-        return current
+        return (0, 2, 0)
 
     def license_is_valid(self):
         return True
@@ -287,12 +294,11 @@ class MultiStart(SolverBase):
         config = self.config(kwds.pop('options', {}))
         config.set_value(kwds)
 
-        # Resolve subsolver from final config state
-        self._subsolver = self._resolve_subsolver(config.subsolver)
-
-        if not self._subsolver.available():
+        # The subsolver may have been changed for this solve, so check it here
+        subsolver = config.subsolver
+        if not subsolver.available():
             raise RuntimeError(
-                f"Selected subsolver '{self._subsolver.name}' is not available."
+                f"Selected subsolver '{subsolver.name}' is not available."
             )
 
         timer = config.timer
@@ -311,11 +317,11 @@ class MultiStart(SolverBase):
         # Check its settings before any solve.
         using_HCS = config.iterations == -1
         if using_HCS:
-            if config.strategy != "rand":
+            if config.strategy != Strategy.rand:
                 raise ValueError(
                     "High confidence stopping rule requires rand strategy."
                 )
-            if sampler.method != "uniform":
+            if sampler.method != SamplingMethod.random_uniform:
                 raise ValueError(
                     "High confidence stopping rule requires random_uniform "
                     "sampling, because it assumes independent random starts."
@@ -334,7 +340,7 @@ class MultiStart(SolverBase):
 
         if self.remaining_time_limit is not None:
             self._timing_lim = True
-            if self.remaining_time_limit == 0:
+            if self.remaining_time_limit <= 0:
                 results.termination_condition = TerminationCondition.maxTimeLimit
                 results.solution_status = SolutionStatus.noSolution
                 logger.warning(
@@ -342,7 +348,7 @@ class MultiStart(SolverBase):
                 )
                 return results
 
-            if self._subsolver.config.time_limit is None:
+            if subsolver.config.time_limit is None:
                 if "time_limit" not in subsolver_args:
                     subsolver_args["time_limit"] = self.remaining_time_limit
                 else:
@@ -351,7 +357,7 @@ class MultiStart(SolverBase):
                     )
             else:
                 subsolver_args["time_limit"] = min(
-                    self._subsolver.config.time_limit, self.remaining_time_limit
+                    subsolver.config.time_limit, self.remaining_time_limit
                 )
         else:
             self._timing_lim = False
@@ -404,7 +410,7 @@ class MultiStart(SolverBase):
         num_iter = 0
         timer.start(f"timer_iter_{num_iter}")
         logger.info(f"Running initial solve. Iteration: {num_iter}\n")
-        best_result = result = self._subsolver.solve(model, **subsolver_args)
+        best_result = result = subsolver.solve(model, **subsolver_args)
         logger.info(
             f'solved NLP: {result.solution_status}, {result.termination_condition}'
         )
@@ -433,7 +439,7 @@ class MultiStart(SolverBase):
 
         if self._timing_lim:
             self._update_solver_timelimit(num_iter, timer, subsolver_args)
-            if self.remaining_time_limit == 0:
+            if self.remaining_time_limit <= 0:
                 logger.warning(
                     f"Time limit reached after {num_iter} iterations. Exiting."
                 )
@@ -443,7 +449,7 @@ class MultiStart(SolverBase):
         # rule specifies stopping
         HCS_completed = False
         if using_HCS and num_iter != max_iter:
-            max_iter = config.HCS_max_iterations
+            max_iter = config.strategy_options.HCS_max_iterations
 
         timer.start('iterative_solves')
         while num_iter < max_iter:
@@ -451,9 +457,9 @@ class MultiStart(SolverBase):
             timer.start(f"timer_iter_{num_iter}")
             if using_HCS and should_stop(
                 objectives,
-                config.stopping_mass,
-                config.stopping_delta,
-                config.HCS_tolerance,
+                config.strategy_options.stopping_mass,
+                config.strategy_options.stopping_delta,
+                config.strategy_options.HCS_tolerance,
             ):
                 HCS_completed = True
                 timer.stop(f"timer_iter_{num_iter}")
@@ -464,7 +470,7 @@ class MultiStart(SolverBase):
             # at first iteration, solve the originally passed model
             m = model
             reinitialize_variables(var_list, config, sampler)
-            result = self._subsolver.solve(m, **subsolver_args)
+            result = subsolver.solve(m, **subsolver_args)
             logger.info(
                 f'solved NLP: {result.solution_status}, {result.termination_condition}'
             )
@@ -493,7 +499,7 @@ class MultiStart(SolverBase):
 
             if self._timing_lim:
                 self._update_solver_timelimit(num_iter, timer, subsolver_args)
-                if self.remaining_time_limit == 0:
+                if self.remaining_time_limit <= 0:
                     logger.warning(
                         f"Time limit reached after {num_iter} iterations. Exiting"
                     )
@@ -506,7 +512,7 @@ class MultiStart(SolverBase):
                 logger.warning(
                     "High confidence stopping rule was unable to complete "
                     "after %s iterations. To increase this limit, change the "
-                    "HCS_max_iterations flag." % num_iter
+                    "strategy_options.HCS_max_iterations option." % num_iter
                 )
 
         if (
@@ -524,7 +530,7 @@ class MultiStart(SolverBase):
             TerminationCondition.provenInfeasible,
         }:
             results.termination_condition = TerminationCondition.infeasibleOrUnbounded
-        elif self.remaining_time_limit == 0:
+        elif self._timing_lim and self.remaining_time_limit <= 0:
             results.termination_condition = TerminationCondition.maxTimeLimit
         else:
             results.termination_condition = best_result.termination_condition
@@ -579,8 +585,7 @@ class SamplingManager:
 
     def __init__(self, method, rng=None, seed=None, n_points=None):
 
-        self.method = method
-        self._check_method()
+        self.method = InEnum(SamplingMethod)(method)
 
         self.seed = seed
         # Number of sampled starts; Latin hypercube needs it in advance
@@ -590,31 +595,11 @@ class SamplingManager:
         if rng is not None:
             self.rng = rng
         else:
-            self.rng = np.random.default_rng(seed)
+            self.rng = random.Random(seed)
 
         self.qmc_sampler = None
         self._dim = None
         self._lhs_rows = []
-
-    def _check_method(self):
-        # Define accepted method names.
-        aliases = {
-            "random_uniform": "uniform",
-            "uniform": "uniform",
-            "latin_hypercube": "lhs",
-            "lhs": "lhs",
-            "sobol_sampling": "sobol",
-            "sobol": "sobol",
-        }
-        key = self.method.lower()
-        if key in aliases:
-            self.method = aliases[key]
-        else:
-            raise ValueError(
-                f"Unknown sampling method '{self.method}'. "
-                "Supported methods: random_uniform, latin_hypercube, "
-                "or sobol_sampling."
-            )
 
     def unit_point(self, dim):
         """Return the point for the next start, in [0, 1)^dim."""
@@ -626,12 +611,14 @@ class SamplingManager:
                 "requested. The eligible variables must not change between starts."
             )
 
-        if self.method == "uniform":
-            return self.rng.random(dim)
+        if self.method == SamplingMethod.random_uniform:
+            return [self.rng.random() for _ in range(dim)]
 
-        if self.method == "sobol":
+        if self.method == SamplingMethod.sobol_sampling:
             if self.qmc_sampler is None:
-                self.qmc_sampler = stats.qmc.Sobol(d=dim, scramble=True, seed=self.rng)
+                self.qmc_sampler = stats.qmc.Sobol(
+                    d=dim, scramble=True, seed=self._qmc_seed()
+                )
             # Sobol is a sequence, so drawing one point at a time gives the
             # same points as drawing them all at once
             return self.qmc_sampler.random(1)[0]
@@ -643,6 +630,11 @@ class SamplingManager:
                 raise ValueError(
                     "Latin hypercube sampling needs a fixed number of iterations."
                 )
-            self.qmc_sampler = stats.qmc.LatinHypercube(d=dim, seed=self.rng)
+            self.qmc_sampler = stats.qmc.LatinHypercube(d=dim, seed=self._qmc_seed())
             self._lhs_rows = list(self.qmc_sampler.random(self.n_points))
         return self._lhs_rows.pop(0)
+
+    def _qmc_seed(self):
+        # SciPy's samplers take an integer seed; drawing it from our
+        # generator keeps the design reproducible from the same seed
+        return self.rng.getrandbits(32)

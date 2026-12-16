@@ -8,16 +8,19 @@
 # ____________________________________________________________________________________
 
 import logging
+import random
 from itertools import product
 
 from io import StringIO
 
+from parameterized import parameterized
+
 import pyomo.common.unittest as unittest
-from pyomo.common.dependencies import attempt_import, numpy_available, scipy_available
+from pyomo.common.dependencies import scipy_available
 from pyomo.common.log import LoggingIntercept
 from pyomo.contrib.multistart.high_conf_stop import should_stop
-from pyomo.contrib.multistart.multi import SamplingManager
-from pyomo.contrib.multistart.reinit import reinitialize_variables, strategies
+from pyomo.contrib.multistart.multi import SamplingManager, SamplingMethod
+from pyomo.contrib.multistart.reinit import Strategy, reinitialize_variables
 from pyomo.environ import (
     ConcreteModel,
     Constraint,
@@ -33,11 +36,7 @@ from pyomo.contrib.solver.solvers.ipopt import Ipopt
 from pyomo.contrib.solver.common.util import NoOptimalSolutionError
 from pyomo.contrib.solver.common.results import TerminationCondition
 
-parameterized, param_available = attempt_import('parameterized')
-parameterized = parameterized.parameterized
 
-
-@unittest.skipIf(not numpy_available, "Numpy not available")
 @unittest.skipIf(not SolverFactory('ipopt').available(), "IPOPT not available")
 class MultistartTests(unittest.TestCase):
     """
@@ -57,7 +56,7 @@ class MultistartTests(unittest.TestCase):
         fresh_model = build_model()
         multistart_iterations = 10
         test_trials = 10
-        for strategy, _ in product(strategies.keys(), range(test_trials)):
+        for strategy, _ in product(Strategy, range(test_trials)):
             m2 = fresh_model.clone()
             SolverFactory('multistart').solve(
                 m2, iterations=multistart_iterations, strategy=strategy
@@ -81,7 +80,9 @@ class MultistartTests(unittest.TestCase):
         for i in range(5):
             m2 = build_model()
             SolverFactory('multistart').solve(
-                m2, iterations=-1, stopping_mass=0.99, stopping_delta=0.99
+                m2,
+                iterations=-1,
+                strategy_options={'stopping_mass': 0.99, 'stopping_delta': 0.99},
             )
             m_objectives = m.component_data_objects(Objective, active=True)
             m_obj = next(m_objectives, None)
@@ -142,7 +143,7 @@ class MultistartTests(unittest.TestCase):
             SolverFactory('multistart').solve(
                 m,
                 iterations=-1,
-                HCS_max_iterations=3,
+                strategy_options={'HCS_max_iterations': 3},
                 raise_exception_on_nonoptimal_result=False,
             )
             self.assertIn(
@@ -198,17 +199,37 @@ class MultistartTests(unittest.TestCase):
         m.x = Var(bounds=(0, 1))
         m.obj = Objective(expr=m.x)
         bad_solver = {"solver": "dummy"}
+        # The config domain rejects the value when it is set
+        msg = "Unrecognized subsolver"
         # Provided during init
-        with self.assertRaises(TypeError):
-            SolverFactory('multistart', subsolver=bad_solver).solve(m)
+        with self.assertRaisesRegex(ValueError, msg):
+            SolverFactory('multistart', subsolver=bad_solver)
         # Provided with config
-        with self.assertRaises(TypeError):
-            solver = SolverFactory('multistart')
+        solver = SolverFactory('multistart')
+        with self.assertRaisesRegex(ValueError, msg):
             solver.config.subsolver = bad_solver
-            solver.solve(m)
         # Provided during solve
-        with self.assertRaises(TypeError):
+        with self.assertRaisesRegex(ValueError, msg):
             SolverFactory('multistart').solve(m, subsolver=bad_solver)
+
+    def test_subsolver_from_string(self):
+        # A solver name is turned into a solver object, and each multistart
+        # solver gets its own default subsolver
+        ms1 = SolverFactory('multistart')
+        ms2 = SolverFactory('multistart', subsolver='ipopt')
+        self.assertIsInstance(ms1.config.subsolver, Ipopt)
+        self.assertIsInstance(ms2.config.subsolver, Ipopt)
+        self.assertIsNot(ms1.config.subsolver, ms2.config.subsolver)
+        self.assertEqual(ms1.available(), ms1.config.subsolver.available())
+
+    def test_rng_matches_seed(self):
+        # A random.Random generator gives the same starts as its seed
+        res_seed = SolverFactory('multistart').solve(build_model(), seed=3)
+        res_rng = SolverFactory('multistart').solve(build_model(), rng=random.Random(3))
+        self.assertEqual(res_seed.feasible_iter_list, res_rng.feasible_iter_list)
+        self.assertAlmostEqual(
+            res_seed.incumbent_objective, res_rng.incumbent_objective
+        )
 
     def test_solver_object_matches_solver_string(self):
         nlp_solver = Ipopt()
@@ -230,7 +251,7 @@ class MultistartTests(unittest.TestCase):
         )
 
     @parameterized.expand(
-        ["uniform", "latin_hypercube", "sobol"],
+        [m.value for m in SamplingMethod],
         name_func=lambda f, n, p: f"{f.__name__}_{p.args[0]}",
     )
     # skipIf must be inside expand to apply to the generated tests
@@ -244,7 +265,7 @@ class MultistartTests(unittest.TestCase):
         )
 
     @parameterized.expand(
-        ["latin_hypercube", "sobol"],
+        ["latin_hypercube", "sobol_sampling"],
         name_func=lambda f, n, p: f"{f.__name__}_{p.args[0]}",
     )
     @unittest.skipIf(not scipy_available, "Scipy not available")

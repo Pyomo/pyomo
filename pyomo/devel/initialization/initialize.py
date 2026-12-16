@@ -381,7 +381,7 @@ def initialize_with_multistart_opt(
     if multistart_solver is None:
         multistart_solver = SolverFactory("multistart")
         multistart_solver.config.seed = 0
-        multistart_solver.config.sampling_method = "lhs"
+        multistart_solver.config.sampling_method = "latin_hypercube"
         multistart_solver.config.break_on_solution = True
 
     if not skip_initial_nlp_solve:

@@ -33,3 +33,19 @@ Multistart wrapper implementation and optional arguments
 .. autoclass:: pyomo.contrib.multistart.multi.MultiStart
     :noindex:
     :members:
+
+Restart strategies and sampling methods
+---------------------------------------
+
+The ``strategy`` and ``sampling_method`` options take a member of these
+enums, or its name as a string.
+
+.. autoclass:: pyomo.contrib.multistart.reinit.Strategy
+    :noindex:
+    :members:
+    :undoc-members:
+
+.. autoclass:: pyomo.contrib.multistart.multi.SamplingMethod
+    :noindex:
+    :members:
+    :undoc-members:

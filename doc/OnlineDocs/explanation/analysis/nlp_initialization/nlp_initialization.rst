@@ -152,7 +152,7 @@ configured before calling
    multistart_solver = SolverFactory('multistart')
    multistart_solver.config.subsolver = 'ipopt'  # local NLP solver for each start
    multistart_solver.config.iterations = 10  # number of starting points after the first
-   multistart_solver.config.sampling_method = 'sobol'
+   multistart_solver.config.sampling_method = 'sobol_sampling'
    multistart_solver.config.break_on_solution = True
    # now call initialize_with_multistart_opt
 
