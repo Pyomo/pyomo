@@ -751,7 +751,10 @@ class TestSolveMaster(unittest.TestCase):
                 master_soln.termination_condition, MasterTerminationCondition.TIME_OUT
             )
 
-    @unittest.skipUnless(baron_available, "Global NLP solver is not available")
+    @unittest.skipUnless(
+        baron_available and baron_license_is_valid,
+        "BARON is not available and licensed.",
+    )
     def test_solve_master_timeout_on_master_feasibility(self):
         """
         Test method for solution of master problems times out
