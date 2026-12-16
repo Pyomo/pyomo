@@ -186,11 +186,18 @@ class GAMSDirect(_GAMSSolver):
     Visit Python API page on gams.com for installation help.
     """
 
+    _available = None
+    _license_is_valid = None
+
     def available(self, exception_flag=True):
         """True if the solver is available."""
+        if self._available is not None:
+            return self._available
         try:
             from gams import GamsWorkspace, DebugLevel
         except ImportError as e:
+            self.__class__._available = False
+            self.__class__._license_is_valid = False
             if not exception_flag:
                 return False
             raise ImportError(
@@ -198,17 +205,21 @@ class GAMSDirect(_GAMSSolver):
                 "solver functionality is not available.\n"
                 "GAMS message: %s" % (e,)
             )
-        avail = self._run_simple_model(1)
-        if not avail and exception_flag:
-            raise NameError(
-                "'gams' command failed to solve a simple model - "
-                "GAMS shell solver functionality is not available."
-            )
-        return avail
+        self.__class__._available = self._run_simple_model(1)
+        if not self._available:
+            self.__class__._license_is_valid = False
+            if exception_flag:
+                raise NameError(
+                    "'gams' command failed to solve a simple model - "
+                    "GAMS shell solver functionality is not available."
+                )
+        return self._available
 
     def license_is_valid(self):
-        # New versions of the community license can run LPs up to 5k
-        return self._run_simple_model(5001)
+        if self._license_is_valid is None:
+            # New versions of the community license can run LPs up to 5k
+            self.__class__._license_is_valid = self._run_simple_model(5001)
+        return self._license_is_valid
 
     def _get_version(self):
         """Returns a tuple describing the solver executable version."""
@@ -678,30 +689,51 @@ class GAMSDirect(_GAMSSolver):
 class GAMSShell(_GAMSSolver):
     """A generic shell interface to GAMS solvers."""
 
+    _exe_cache = {}
+
     def available(self, exception_flag=True):
         """True if the solver is available."""
-        exe = pyomo.common.Executable("gams")
-        if not exe.available():
-            if not exception_flag:
-                return False
-            raise NameError(
-                "No 'gams' command found on system PATH - GAMS shell "
-                "solver functionality is not available."
-            )
-        # New versions of GAMS require a license to run anything.
-        # Instead of parsing the output, we will try solving a trivial
-        # model.
-        avail = self._run_simple_model(1)
-        if not avail and exception_flag:
-            raise NameError(
-                "'gams' command failed to solve a simple model - "
-                "GAMS shell solver functionality is not available."
-            )
-        return avail
+        pth = pyomo.common.Executable("gams")
+        try:
+            available, licensed, msg = self._exe_cache[pth.path()]
+        except KeyError:
+            msg = ""
+            if not pth.available():
+                available = False
+                licensed = False
+                msg = (
+                    "No 'gams' command found on system PATH - GAMS shell "
+                    "solver functionality is not available."
+                )
+            elif not self._run_simple_model(1):
+                # New versions of GAMS require a license to run anything.
+                # Instead of parsing the output, we will try solving a
+                # trivial model.
+                available = False
+                licensed = False
+                msg = (
+                    "'gams' command failed to solve a simple model - "
+                    "GAMS shell solver functionality is not available."
+                )
+            else:
+                available = True
+                licensed = None
+            self._exe_cache[pth.path()] = (available, licensed, msg)
+        if not available and exception_flag:
+            raise NameError(msg)
+        return available
 
     def license_is_valid(self):
-        # New versions of the community license can run LPs up to 5k
-        return self._run_simple_model(5001)
+        # This also has the side-effect of ensuring the _exe_cache is populated
+        if not self.available(False):
+            return False
+        pth = pyomo.common.Executable("gams")
+        avail, licensed, msg = self._exe_cache[pth.path()]
+        if licensed is None:
+            # New versions of the community license can run LPs up to 5k
+            licensed = self._run_simple_model(5001)
+            self._exe_cache[pth.path()] = avail, licensed, msg
+        return licensed
 
     def _run_simple_model(self, n):
         solver_exec = self.executable()

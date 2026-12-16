@@ -1,3 +1,5 @@
+.. _contribution_guide:
+
 Contributing to Pyomo
 =====================
 
@@ -5,13 +7,23 @@ We welcome all contributions including bug fixes, feature enhancements,
 and documentation improvements. Pyomo manages source code contributions
 via GitHub pull requests (PRs).
 
+.. important::
+
+   In response to the recent volume of (mostly AI-generated) PRs, the
+   Pyomo project currently only accepts PRs from known collaborators.
+   We welcome any and all interested developers to join as
+   collaborators: simply attend a Developers' call and request to be added.
+
+   The Developers' Calls are held on Tuesdays from 12:30 - 14:00 (MT).
+   Please contact wg-pyomo@sandia.gov to request call-in information.
+
 .. contents::
    :local:
 
 Contribution Requirements
 -------------------------
 
-A PR should be 1 set of related changes. PRs for large-scale
+A PR should be one set of related changes. PRs for large-scale
 non-functional changes (i.e. PEP8, comments) should be
 separated from functional changes. This simplifies the review process
 and ensures that functional changes aren't obscured by large amounts of
@@ -21,16 +33,84 @@ We do not squash and merge PRs so all commits in your branch will appear
 in the main history. In addition to well-documented PR descriptions,
 we encourage modular/targeted commits with descriptive commit messages.
 
+Legal Acknowledgment
+++++++++++++++++++++
+
+Contributions to Pyomo must affirm the following Legal Acknowledgment:
+
+.. admonition:: Legal Acknowledgment
+
+   By contributing to this software project, I have read the
+   :ref:`Contribution Guide <contribution_guide>` and agree to the
+   following terms and conditions for my contribution:
+
+   1. I agree my contributions are submitted under the BSD license.
+
+   2. I represent I am authorized to make the contributions and grant the
+      license. If my employer has rights to intellectual property that
+      includes these contributions, I represent that I have received
+      permission to make contributions and grant the required license on
+      behalf of that employer.
+
+Use of Generative AI
+++++++++++++++++++++
+
+The prevalence and widespread adoption of generative AI tools has placed
+an unsustainable burden on the Pyomo Development Team.  The team is
+eager to work with interested developers, but not their chatbots or
+agents.  We strongly encourage interested contributors to reach out to
+the team, join the Developers' Calls, and contribute pull requests.  The
+following guidelines summarize the project's policy toward the use of
+generative / agentic AI:
+
+1. Pyomo contributors are welcome to use AI-assisted coding tools (e.g.,
+   Copilot/Codex) to draft code, tests, documentation, and commit
+   messages. However, the author remains fully responsible for the
+   correctness, security, licensing compliance, and maintainability of
+   every changed line and must be prepared to explain design choices and
+   review changed code personally before submitting.
+
+2. To help us review efficiently, contributors must disclose whether and
+   how AI tools were used and highlight any areas of uncertainty or
+   where they want focused reviewer feedback.
+
+3. PRs with substantial AI-generated portions require significantly more
+   reviewer time (including extra scrutiny of tests) and may therefore
+   take longer to review and/or be deprioritized.  The more time and effort
+   that contributors invest in developing their contribution and
+   engaging with the team, the more time the team is willing to invest
+   in the PR.
+
+4. The use of PR and issue templates is mandatory and contributions that
+   do not use the templates will be closed.
+
+5. PRs with unresponsive authors (e.g., not responding promptly
+   on the PR, coordinating by email, or participating in developer
+   calls) may be closed without incorporation.
+
+6. The use of an AI agent to autonomously open, or comment on, PRs or
+   issues is not permitted.  When interacting with maintainers, do
+   not use AI to speak for you.  The Pyomo Developers want to interact
+   with humans, not chatbots. We reserve the right to close - *without
+   review* - PRs and issues we deem to be "AI slop".
+
+7. Contributors and any agent(s) they leverage *must* read and follow the
+   Pyomo :ref:`development_principles`.
+
+We recognize that generative AI tools are rapidly evolving and this AI contribution
+policy will be updated regularly based on our observations.
+
+
 Coding Standards
 ++++++++++++++++
 
-    * Formatted using `black <https://black.readthedocs.io/en/stable/>`_
-    * Passes spell checks using `typos <https://github.com/crate-ci/typos>`_
-    * Adhere to Pyomo's :ref:`development_principles`
-    * No use of ``__author__``
-    * Inside ``pyomo.contrib``: Contact information for the contribution
-      maintainer (such as a Github ID) should be included in the Sphinx
-      documentation
+* Formatted using `black <https://black.readthedocs.io/en/stable/>`_
+* Passes spell checks using `typos <https://github.com/crate-ci/typos>`_
+* Adhere to Pyomo's :ref:`development_principles`
+* No use of ``__author__``
+* Inside ``pyomo.contrib``: Contact information for the contribution
+  maintainer (such as a Github ID) should be included in the Sphinx
+  documentation
 
 The first step of Pyomo's GitHub Actions workflow is to run
 `black <https://black.readthedocs.io/en/stable/>`_ and a
@@ -62,9 +142,9 @@ extension enabled. For API documentation we use one of these
 but we prefer the NumPy standard. Whichever you choose, we require
 compliant docstrings for:
 
-    * Modules
-    * Public and Private Classes
-    * Public and Private Functions
+* Modules
+* Public and Private Classes
+* Public and Private Functions
 
 We also encourage you to include examples, especially for new features
 and contributions to ``pyomo.contrib``.
@@ -141,57 +221,40 @@ active development may be marked 'stale' and closed.
    reduce our CI backlog. Please make use of the provided
    branch test suite for evaluating / testing draft functionality.
 
+.. _python_version_policy:
+
 Python Version Support
 ++++++++++++++++++++++
 
-By policy, Pyomo supports and tests the currently supported Python versions,
+By policy, Pyomo supports and tests all currently supported Python versions,
 as can be seen on `Status of Python Versions <https://devguide.python.org/versions/>`_.
 It is expected that tests will pass for all of the supported and tested
 versions of Python, unless otherwise stated.
 
-At the time of the first Pyomo release after the end-of-life of a minor Python
-version, we will remove testing and support for that Python version.
-
-This will also result in a bump in the minor Pyomo version.
+Pyomo will support a Python version (*major.minor* series) through the
+first Pyomo release after the end-of-life of that Python version.  After
+that point, we will remove testing and official support for that Python version.
+Removing support for a Python version will also result in a bump in the
+minor Pyomo version in the subsequent release.
 
 For example, assume Python 3.A is declared end-of-life while Pyomo is on
 version 6.3.Y. After the release of Pyomo 6.3.(Y+1), Python 3.A will be removed,
 and the next Pyomo release will be 6.4.0.
 
-Use of Generative AI
-++++++++++++++++++++
+Work on Forks and Branches
+++++++++++++++++++++++++++
 
-Pyomo contributors are welcome to use AI-assisted coding tools (e.g., Copilot/Codex) to
-draft code, tests, documentation, and commit messages. However, the author remains fully
-responsible for the correctness, security, licensing compliance, and maintainability of
-every changed line and must be prepared to explain design choices and review changed
-code personally before submitting. The use of PR and issue templates is mandatory and
-contributions that do not use the templates will be closed.
+All Pyomo development should be done on branches in forks of the Pyomo
+repository.  No development work will occur in the main repository, and, with
+few exceptions, the project repository (https://github.com/Pyomo/pyomo)
+will only have a single branch (``main``).  We *strongly* discourage
+developers from developing on their ``main`` branch or from opening PRs
+into the project repository from their ``main`` branch.
 
-PRs with substantial AI-generated portions often require significantly more reviewer
-time (including extra scrutiny of tests) and may therefore take longer to review or be
-deprioritized, especially when the author is not actively engaging with maintainers
-(e.g., responding promptly on the PR, coordinating by email, or participating in
-developer calls). To help us review efficiently, contributors must disclose whether and
-how AI tools were used and highlight any areas of uncertainty or where they want focused
-reviewer feedback.
+A :doc:`brief primer on working with forks and branches
+<reference/forks>` is available in the References section.
 
-The use of an AI agent to autonomously open, or comment on, PRs or issues is not
-permitted. When interacting with maintainers please do not use AI to speak for you.
-The Pyomo Developers want to interact with humans, not chatbots. We reserve the right
-to close without review PRs and issues we deem to be "AI slop".
 
-We recognize that generative AI tools are rapidly evolving and this AI contribution
-policy will be updated regularly based on our observations. The following list includes
-specific items we are seeing with AI-generated code contributions and our expectations:
-
-    * **Use of ``mock`` in unit tests is prohibited**: We do not allow the use of ``mock``
-      in our unit tests unless the developer can provide solid justification as to its
-      necessity. We have observed that AI-generated unit tests excessively use ``mock`` to
-      write weak tests that ignore the broader context of the code being tested.
-    * **Keep comments concise and curated**: Humans are reading every comment on every
-      PR and issue. Help us out by keeping comments short and direct.
- 
 Review Process
 --------------
 
@@ -271,19 +334,19 @@ number of clearly defined namespaces. Contributors should place new
 functionality according to its intended stability and maintenance
 expectations:
 
-* ``pyomo.addons`` – For mostly stable, supported extensions that build on
+* :mod:`pyomo.addons` – For mostly stable, supported extensions that build on
   the Pyomo core. These packages are maintained by dedicated
   contributors, follow Pyomo's coding and testing standards, and adhere
   to the same backwards compatibility and deprecation policies as the
   rest of the codebase.
 
-* ``pyomo.devel`` – For experimental or rapidly evolving
+* :mod:`pyomo.devel` – For experimental or rapidly evolving
   contributions. These modules serve as early experimentation for research ideas,
   prototypes, or specialized modeling components. Functionality under
   this namespace may change or be removed between releases without
   deprecation warnings.
 
-* ``pyomo.unsupported`` - For contributions that no longer have an active
+* :mod:`pyomo.unsupported` - For contributions that no longer have an active
   maintainer nor any future development plans. Functionality under this namespace
   may not work and is **NOT** tested through the standard test harness.
 
@@ -420,238 +483,3 @@ test harness as follows::
        def test_numpy_functionality(self):
            a = np.array([1, 2, 3])
            self.assertEqual(a.sum(), 6)
-
-
-Working on Forks and Branches
------------------------------
-
-All Pyomo development should be done on forks of the Pyomo
-repository. In order to fork the Pyomo repository, visit
-https://github.com/Pyomo/pyomo, click the "Fork" button in the
-upper right corner, and follow the instructions.
-
-This section discusses two recommended workflows for contributing
-pull-requests to Pyomo. The first workflow, labeled
-:ref:`Working with my fork and the GitHub Online UI <forksgithubui>`,
-does not require the use of 'remotes', and
-suggests updating your fork using the GitHub online UI. The second
-workflow, labeled
-:ref:`Working with remotes and the git command-line <forksremotes>`, outlines
-a process that defines separate remotes for your fork and the main
-Pyomo repository.
-
-More information on git can be found at
-https://git-scm.com/book/en/v2. Section 2.5 has information on working
-with remotes.
-
-
-.. _forksgithubui:
-
-Working with my fork and the GitHub Online UI
-+++++++++++++++++++++++++++++++++++++++++++++
-
-After creating your fork (per the instructions above), you can
-then clone your fork of the repository with
-
-::
-
-   git clone https://github.com/<username>/pyomo.git
-
-For new development, we strongly recommend working on feature
-branches. When you have a new feature to implement, create
-the branch with the following.
-
-::
-
-   cd pyomo/     # to make sure you are in the folder managed by git
-   git branch <branch_name>
-   git checkout <branch_name>
-
-Development can now be performed. When you are ready, commit
-any changes you make to your local repository. This can be
-done multiple times with informative commit messages for
-different tasks in the feature development.
-
-::
-
-   git add <filename>
-   git status  # to check that you have added the correct files
-   git commit -m 'informative commit message to describe changes'
-
-In order to push the changes in your local branch to a branch on your fork, use
-
-::
-
-   git push origin <branch_name>
-
-
-When you have completed all the changes and are ready for a pull request, make
-sure all the changes have been pushed to the branch <branch_name> on your fork.
-
-    * visit https://github.com/<username>/pyomo.
-    * Just above the list of files and directories in the repository,
-      you should see a button that says "Branch: main". Click on
-      this button, and choose the correct branch.
-    * Click the "New pull request" button just to the right of the
-      "Branch: <branch_name>" button.
-    * Fill out the pull request template and click the green "Create
-      pull request" button.
-
-At times during your development, you may want to merge changes from
-the Pyomo main development branch into the feature branch on your
-fork and in your local clone of the repository.
-
-Using GitHub UI to merge Pyomo main into a branch on your fork
-****************************************************************
-
-To update your fork, you will actually be merging a pull-request from
-the head Pyomo repository into your fork.
-
-    * Visit https://github.com/Pyomo/pyomo.
-    * Click on the "New pull request" button just above the list of
-      files and directories.
-    * You will see the title "Compare changes" with some small text
-      below it which says "Compare changes across branches, commits,
-      tags, and more below. If you need to, you can also compare
-      across forks." Click the last part of this: "compare across
-      forks".
-    * You should now see four buttons just below this: "base
-      repository: Pyomo/pyomo", "base: main", "head repository:
-      Pyomo/pyomo", and "compare: main". Click the leftmost button
-      and choose "<username>/Pyomo".
-    * Then click the button which is second to the left, and choose
-      the branch which you want to merge Pyomo main into. The four
-      buttons should now read: "base repository: <username>/pyomo",
-      "base: <branch_name>", "head repository: Pyomo/pyomo", and
-      "compare: main". This is setting you up to merge a pull-request
-      from Pyomo's main branch into your fork's <branch_name> branch.
-    * You should also now see a pull request template. If you fill out
-      the pull request template and click "Create pull request", this
-      will create a pull request which will update your fork and
-      branch with any changes that have been made to the main branch
-      of Pyomo.
-    * You can then merge the pull request by clicking the green "Merge
-      pull request" button from your fork on GitHub.
-
-.. _forksremotes:
-
-Working with remotes and the git command-line
-+++++++++++++++++++++++++++++++++++++++++++++
-
-After you have created your fork, you can clone the fork and setup
-git 'remotes' that allow you to merge changes from (and to) different
-remote repositories. Below, we have included a set of recommendations,
-but, of course, there are other valid GitHub workflows that you can
-adopt.
-
-The following commands show how to clone your fork and setup
-two remotes, one for your fork, and one for the head Pyomo repository.
-
-::
-
-   git clone https://github.com/<username>/pyomo.git
-   git remote rename origin my-fork
-   git remote add head-pyomo https://github.com/pyomo/pyomo.git
-
-Note, you can see a list of your remotes with
-
-::
-
-   git remote -v
-
-The commands for creating a local branch and performing local commits
-are the same as those listed in the previous section above. Below are
-some common tasks based on this multi-remote setup.
-
-If you have changes that have been committed to a local feature branch
-(<branch_name>), you can push these changes to the branch on your fork
-with,
-
-::
-
-   git push my-fork <branch_name>
-
-In order to update a local branch with changes from a branch of the
-Pyomo repository,
-
-::
-
-   git checkout <branch_to_update>
-   git fetch head-pyomo
-   git merge head-pyomo/<branch_to_update_from> --ff-only
-
-The "--ff-only" only allows a merge if the merge can be done by a
-fast-forward. If you do not require a fast-forward, you can drop this
-option. The most common concrete example of this would be
-
-::
-
-   git checkout main
-   git fetch head-pyomo
-   git merge head-pyomo/main --ff-only
-
-The above commands pull changes from the main branch of the head
-Pyomo repository into the main branch of your local clone. To push
-these changes to the main branch on your fork,
-
-::
-
-   git push my-fork main
-
-
-Setting up your development environment
-+++++++++++++++++++++++++++++++++++++++
-
-After cloning your fork, you will want to install Pyomo from source.
-
-Step 1 (recommended): Create a new ``conda`` environment.
-
-::
-
-   conda create --name pyomodev
-
-You may change the environment name from ``pyomodev`` as you see fit.
-Then activate the environment:
-
-::
-
-   conda activate pyomodev
-
-Step 2 (optional): Install PyUtilib
-
-The hard dependency on PyUtilib was removed in Pyomo 6.0.0. There is still a
-soft dependency for any code related to ``pyomo.dataportal.plugins.sheet``.
-
-If your contribution requires PyUtilib, you will likely need the main branch of
-PyUtilib to contribute. Clone a copy of the repository in a new directory:
-
-::
-
-   git clone https://github.com/PyUtilib/pyutilib
-
-Then in the directory containing the clone of PyUtilib run:
-
-::
-
-   python -m pip install -e .
-
-Step 3: Install Pyomo
-
-Finally, move to the directory containing the clone of your Pyomo fork and run:
-
-::
-
-  python -m pip install -e .[tests,docs,optional]
-
-This command registers the cloned code with the active Python environment
-(``pyomodev``) and installs all possible optional dependencies.
-Using ``-e`` ensures that your changes to the source code for ``pyomo`` are
-automatically used by the active environment. You can create another conda
-environment to switch to alternate versions of pyomo (e.g., stable).
-
-.. note::
-
-   The ``optional`` and ``docs`` dependencies are not strictly required;
-   however, we recommend installing them to ensure that a large number of
-   tests can be run locally. Optional packages that are not available will
-   cause tests to skip.
