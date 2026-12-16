@@ -3065,8 +3065,7 @@ class TestEllipsoidalSet(unittest.TestCase):
             center=[1, 1.5], shape_matrix=[[1, 0.5], [0.5, 1]], scale=0.25
         )
         computed_bounds = eset._compute_exact_parameter_bounds(solver)
-        # custom tolerances account for solver tolerances
-        # and matrix inversion errors
+        # use custom tolerance(s) here to account for solver tolerances
         np.testing.assert_allclose(computed_bounds, [[0.5, 1.5], [1.0, 2.0]], atol=1e-6)
         np.testing.assert_allclose(computed_bounds, eset.parameter_bounds, atol=1e-6)
 
@@ -3074,8 +3073,7 @@ class TestEllipsoidalSet(unittest.TestCase):
             center=[1, 1.5], shape_matrix=[[1, 0.5], [0.5, 1]], scale=2.25
         )
         computed_bounds_2 = eset2._compute_exact_parameter_bounds(solver)
-        # custom tolerances account for solver tolerances
-        # and matrix inversion errors
+        # use custom tolerance(s) here to account for solver tolerances
         np.testing.assert_allclose(computed_bounds_2, [[-0.5, 2.5], [0, 3]], atol=1e-6)
         np.testing.assert_allclose(computed_bounds_2, eset2.parameter_bounds, atol=1e-6)
 
