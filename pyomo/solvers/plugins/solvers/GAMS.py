@@ -719,7 +719,7 @@ class GAMSShell(_GAMSSolver):
         return available
 
     def license_is_valid(self):
-        # This also has the side-effect of ensuring the _exe_cach is populated
+        # This also has the side-effect of ensuring the _exe_cache is populated
         if not self.available(False):
             return False
         pth = pyomo.common.Executable("gams")
