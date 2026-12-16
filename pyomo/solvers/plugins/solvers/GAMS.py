@@ -197,6 +197,7 @@ class GAMSDirect(_GAMSSolver):
             from gams import GamsWorkspace, DebugLevel
         except ImportError as e:
             self.__class__._available = False
+            self.__class__._license_is_valid = False
             if not exception_flag:
                 return False
             raise ImportError(
@@ -205,11 +206,13 @@ class GAMSDirect(_GAMSSolver):
                 "GAMS message: %s" % (e,)
             )
         self.__class__._available = self._run_simple_model(1)
-        if not self._available and exception_flag:
-            raise NameError(
-                "'gams' command failed to solve a simple model - "
-                "GAMS shell solver functionality is not available."
-            )
+        if not self._available:
+            self.__class__._license_is_valid = False
+            if exception_flag:
+                raise NameError(
+                    "'gams' command failed to solve a simple model - "
+                    "GAMS shell solver functionality is not available."
+                )
         return self._available
 
     def license_is_valid(self):
@@ -694,26 +697,28 @@ class GAMSShell(_GAMSSolver):
         try:
             available, licensed, msg = self._exe_cache[pth.path()]
         except KeyError:
-            available = pth is not None
-            licensed = None
             msg = ""
             if not pth.available():
+                available = False
                 licensed = False
                 msg = (
                     "No 'gams' command found on system PATH - GAMS shell "
                     "solver functionality is not available."
                 )
-            else:
+            elif not self._run_simple_model(1):
                 # New versions of GAMS require a license to run anything.
                 # Instead of parsing the output, we will try solving a
                 # trivial model.
-                available = self._run_simple_model(1)
-                if not available:
-                    msg = (
-                        "'gams' command failed to solve a simple model - "
-                        "GAMS shell solver functionality is not available."
-                    )
-            self._exe_cache[pth.path()] = (available, None, msg)
+                available = False
+                licensed = False
+                msg = (
+                    "'gams' command failed to solve a simple model - "
+                    "GAMS shell solver functionality is not available."
+                )
+            else:
+                available = True
+                licensed = None
+            self._exe_cache[pth.path()] = (available, licensed, msg)
         if not available and exception_flag:
             raise NameError(msg)
         return available
