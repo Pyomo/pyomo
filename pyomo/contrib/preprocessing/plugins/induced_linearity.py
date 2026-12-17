@@ -267,8 +267,9 @@ def _process_bilinear_constraints(block, v1, v2, var_values, bilinear_constrs):
     # TODO think about not using floats as indices in a set
     blk.valid_values = Set(initialize=sorted(var_values))
     blk.x_active = Var(blk.valid_values, domain=Binary, initialize=1)
+    # Inactive increments need to allow zero. The active increment equals v2.
     blk.v_increment = Var(
-        blk.valid_values, domain=v2.domain, bounds=(v2.lb, v2.ub), initialize=v2.value
+        blk.valid_values, bounds=(min(0, v2.lb), max(0, v2.ub)), initialize=v2.value
     )
     blk.v_defn = Constraint(expr=v2 == summation(blk.v_increment))
 
