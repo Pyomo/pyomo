@@ -919,3 +919,96 @@ def atan(xl, xu, yl, yu):
         ub = yu
 
     return lb, ub
+
+
+def sinh(xl, xu):
+    # sinh is monotonically increasing; math.sinh overflows for |x| >~ 710
+    try:
+        lb = math.sinh(xl)
+    except OverflowError:
+        lb = math.copysign(inf, xl)
+    try:
+        ub = math.sinh(xu)
+    except OverflowError:
+        ub = math.copysign(inf, xu)
+    return lb, ub
+
+
+def cosh(xl, xu):
+    # cosh is even and monotonically increasing on [0, inf), so we can
+    # compute the bounds from the bounds on abs(x)
+    xl, xu = interval_abs(xl, xu)
+    try:
+        lb = math.cosh(xl)
+    except OverflowError:
+        lb = inf
+    try:
+        ub = math.cosh(xu)
+    except OverflowError:
+        ub = inf
+    return lb, ub
+
+
+def tanh(xl, xu):
+    return math.tanh(xl), math.tanh(xu)
+
+
+def asinh(xl, xu):
+    return math.asinh(xl), math.asinh(xu)
+
+
+def acosh(xl, xu):
+    # acosh is only defined on [1, inf)
+    if xl > 1:
+        lb = math.acosh(xl)
+    else:
+        lb = 0
+    if xu > 1:
+        ub = math.acosh(xu)
+    else:
+        ub = 0
+    return lb, ub
+
+
+def atanh(xl, xu):
+    # atanh is only defined on (-1, 1)
+    if xl <= -1:
+        lb = -inf
+    elif xl >= 1:
+        lb = inf
+    else:
+        lb = math.atanh(xl)
+    if xu >= 1:
+        ub = inf
+    elif xu <= -1:
+        ub = -inf
+    else:
+        ub = math.atanh(xu)
+    return lb, ub
+
+
+def _inverse_cosh(zl, zu, orig_xl, orig_xu, feasibility_tol):
+    """z = cosh(x) => compute bounds on x
+
+    The set of x such that zl <= cosh(x) <= zu is the union of
+    [-acosh(zu), -acosh(zl)] and [acosh(zl), acosh(zu)]. We return the
+    hull of that union unless the original bounds on x exclude one of
+    the two intervals (see the even case in _inverse_power1). cosh is
+    flat at 0, so roundoff error in zl or zu is amplified by acosh; the
+    bounds are relaxed by feasibility_tol before inverting them.
+
+    """
+    if zu < 1 - feasibility_tol:
+        raise InfeasibleConstraintException(
+            f'cosh(x) is always greater than or equal to 1; zu: {zu}'
+        )
+    xl, xu = acosh(zl - feasibility_tol, zu + feasibility_tol)
+    if orig_xl <= -xl + feasibility_tol:
+        _xl = -xu
+    else:
+        _xl = xl
+    if orig_xu < xl - feasibility_tol:
+        _xu = -xl
+    else:
+        _xu = xu
+    return _xl, _xu

@@ -20,6 +20,12 @@ from pyomo.environ import (
     asin,
     acos,
     atan,
+    sinh,
+    cosh,
+    tanh,
+    asinh,
+    acosh,
+    atanh,
     sqrt,
     inequality,
     Expr_if,
@@ -186,6 +192,59 @@ class TestExpressionBoundsWalker(unittest.TestCase):
         lb, ub = visitor.walk_expression(atan(m.z))
         self.assertAlmostEqual(lb, atan(0.5))
         self.assertAlmostEqual(ub, atan(0.75))
+
+    def test_sinh_bounds(self):
+        m = self.make_model()
+        visitor = ExpressionBoundsVisitor()
+        lb, ub = visitor.walk_expression(sinh(m.x))
+        self.assertAlmostEqual(lb, math.sinh(-2))
+        self.assertAlmostEqual(ub, math.sinh(4))
+
+    def test_cosh_bounds(self):
+        m = self.make_model()
+        visitor = ExpressionBoundsVisitor()
+        lb, ub = visitor.walk_expression(cosh(m.x))
+        self.assertEqual(lb, 1)  # x can be 0
+        self.assertAlmostEqual(ub, math.cosh(4))
+        lb, ub = visitor.walk_expression(cosh(-m.y))
+        self.assertAlmostEqual(lb, math.cosh(3))
+        self.assertAlmostEqual(ub, math.cosh(5))
+
+    def test_tanh_bounds(self):
+        m = self.make_model()
+        visitor = ExpressionBoundsVisitor()
+        lb, ub = visitor.walk_expression(tanh(m.x))
+        self.assertAlmostEqual(lb, math.tanh(-2))
+        self.assertAlmostEqual(ub, math.tanh(4))
+
+    def test_asinh_bounds(self):
+        m = self.make_model()
+        visitor = ExpressionBoundsVisitor()
+        lb, ub = visitor.walk_expression(asinh(m.x))
+        self.assertAlmostEqual(lb, math.asinh(-2))
+        self.assertAlmostEqual(ub, math.asinh(4))
+
+    def test_acosh_bounds(self):
+        m = self.make_model()
+        visitor = ExpressionBoundsVisitor()
+        lb, ub = visitor.walk_expression(acosh(m.y))
+        self.assertAlmostEqual(lb, math.acosh(3))
+        self.assertAlmostEqual(ub, math.acosh(5))
+        # the part of the bounds on x outside the domain is ignored
+        lb, ub = visitor.walk_expression(acosh(m.x))
+        self.assertEqual(lb, 0)
+        self.assertAlmostEqual(ub, math.acosh(4))
+
+    def test_atanh_bounds(self):
+        m = self.make_model()
+        visitor = ExpressionBoundsVisitor()
+        lb, ub = visitor.walk_expression(atanh(m.z))
+        self.assertAlmostEqual(lb, math.atanh(0.5))
+        self.assertAlmostEqual(ub, math.atanh(0.75))
+        # the part of the bounds on x outside the domain is ignored
+        lb, ub = visitor.walk_expression(atanh(m.x))
+        self.assertEqual(lb, -inf)
+        self.assertEqual(ub, inf)
 
     def test_sqrt_bounds(self):
         m = self.make_model()

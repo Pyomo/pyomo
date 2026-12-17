@@ -1362,6 +1362,272 @@ class TestFBBT(FbbtTestBase, unittest.TestCase):
         self.assertEqual(m.x.bounds, (3, 7))
         self.assertEqual(m.u.bounds, (3, 8))
 
+    # The hyperbolic functions are not supported by APPSI's cmodel. If
+    # we ever port them into APPSI, then these tests can be moved into
+    # the base class.
+
+    def test_sinh(self):
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(
+            expr=pyo.inequality(body=pyo.sinh(m.x), lower=-0.5, upper=0.5)
+        )
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.x.lb), math.asinh(-0.5))
+        self.assertAlmostEqual(pyo.value(m.x.ub), math.asinh(0.5))
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var(bounds=(-1, 2))
+        m.y = pyo.Var()
+        m.c = pyo.Constraint(expr=m.y == pyo.sinh(m.x))
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.y.lb), math.sinh(-1))
+        self.assertAlmostEqual(pyo.value(m.y.ub), math.sinh(2))
+
+    def test_cosh(self):
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(
+            expr=pyo.inequality(
+                body=pyo.cosh(m.x), lower=math.cosh(1), upper=math.cosh(2)
+            )
+        )
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.x.lb), -2)
+        self.assertAlmostEqual(pyo.value(m.x.ub), 2)
+
+        # the bounds on x exclude the negative branch
+        m.x.setlb(-0.5)
+        m.x.setub(5)
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.x.lb), 1)
+        self.assertAlmostEqual(pyo.value(m.x.ub), 2)
+
+        # the bounds on x exclude the positive branch
+        m.x.setlb(-5)
+        m.x.setub(0.5)
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.x.lb), -2)
+        self.assertAlmostEqual(pyo.value(m.x.ub), -1)
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var(bounds=(-1, 2))
+        m.y = pyo.Var()
+        m.c = pyo.Constraint(expr=m.y == pyo.cosh(m.x))
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.y.lb), 1)
+        self.assertAlmostEqual(pyo.value(m.y.ub), math.cosh(2))
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(expr=pyo.cosh(m.x) <= 0.5)
+        with self.assertRaises(InfeasibleConstraintException):
+            self.tightener(m)
+
+    def test_tanh(self):
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(
+            expr=pyo.inequality(body=pyo.tanh(m.x), lower=-0.5, upper=0.5)
+        )
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.x.lb), math.atanh(-0.5))
+        self.assertAlmostEqual(pyo.value(m.x.ub), math.atanh(0.5))
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(expr=pyo.tanh(m.x) <= 0.5)
+        self.tightener(m)
+        self.assertEqual(m.x.lb, None)
+        self.assertAlmostEqual(pyo.value(m.x.ub), math.atanh(0.5))
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.y = pyo.Var()
+        m.c = pyo.Constraint(expr=m.y == pyo.tanh(m.x))
+        self.tightener(m)
+        self.assertEqual(m.x.lb, None)
+        self.assertEqual(m.x.ub, None)
+        self.assertAlmostEqual(pyo.value(m.y.lb), -1)
+        self.assertAlmostEqual(pyo.value(m.y.ub), 1)
+
+    def test_asinh(self):
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(
+            expr=pyo.inequality(body=pyo.asinh(m.x), lower=-0.5, upper=0.5)
+        )
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.x.lb), math.sinh(-0.5))
+        self.assertAlmostEqual(pyo.value(m.x.ub), math.sinh(0.5))
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var(bounds=(-1, 2))
+        m.y = pyo.Var()
+        m.c = pyo.Constraint(expr=m.y == pyo.asinh(m.x))
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.y.lb), math.asinh(-1))
+        self.assertAlmostEqual(pyo.value(m.y.ub), math.asinh(2))
+
+    def test_acosh(self):
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(expr=pyo.inequality(body=pyo.acosh(m.x), lower=1, upper=2))
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.x.lb), math.cosh(1))
+        self.assertAlmostEqual(pyo.value(m.x.ub), math.cosh(2))
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(expr=pyo.acosh(m.x) <= 2)
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.x.lb), 1)
+        self.assertAlmostEqual(pyo.value(m.x.ub), math.cosh(2))
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var(bounds=(0, 3))
+        m.y = pyo.Var()
+        m.c = pyo.Constraint(expr=m.y == pyo.acosh(m.x))
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.x.lb), 1)
+        self.assertAlmostEqual(pyo.value(m.x.ub), 3)
+        self.assertAlmostEqual(pyo.value(m.y.lb), 0)
+        self.assertAlmostEqual(pyo.value(m.y.ub), math.acosh(3))
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(expr=pyo.acosh(m.x) <= -1)
+        with self.assertRaises(InfeasibleConstraintException):
+            self.tightener(m)
+
+    def test_atanh(self):
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(
+            expr=pyo.inequality(body=pyo.atanh(m.x), lower=-0.5, upper=0.5)
+        )
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.x.lb), math.tanh(-0.5))
+        self.assertAlmostEqual(pyo.value(m.x.ub), math.tanh(0.5))
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.y = pyo.Var()
+        m.c = pyo.Constraint(expr=m.y == pyo.atanh(m.x))
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.x.lb), -1)
+        self.assertAlmostEqual(pyo.value(m.x.ub), 1)
+        self.assertEqual(m.y.lb, None)
+        self.assertEqual(m.y.ub, None)
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var(bounds=(-2, 0.5))
+        m.y = pyo.Var()
+        m.c = pyo.Constraint(expr=m.y == pyo.atanh(m.x))
+        self.tightener(m)
+        self.assertAlmostEqual(pyo.value(m.x.lb), -1)
+        self.assertAlmostEqual(pyo.value(m.x.ub), 0.5)
+        self.assertEqual(m.y.lb, None)
+        self.assertAlmostEqual(pyo.value(m.y.ub), math.atanh(0.5))
+
+    def test_tanh_saturated(self):
+        # tanh(x) rounds to +-1 for |x| greater than about 19. This must
+        # not make FBBT remove feasible values of x.
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var(bounds=(20, 30))
+        m.c = pyo.Constraint(expr=pyo.tanh(m.x) >= 0.5)
+        self.tightener(m)
+        self.assertEqual(m.x.bounds, (20, 30))
+
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var(bounds=(-30, -20))
+        m.c = pyo.Constraint(expr=pyo.tanh(m.x) <= -0.5)
+        self.tightener(m)
+        self.assertEqual(m.x.bounds, (-30, -20))
+
+        for xl, xu in [(18, 100), (-100, -18)]:
+            m = pyo.ConcreteModel()
+            m.x = pyo.Var(bounds=(xl, xu))
+            m.y = pyo.Var()
+            m.c = pyo.Constraint(expr=m.y == pyo.tanh(m.x))
+            self.tightener(m)
+            self.assertEqual(m.x.bounds, (xl, xu))
+
+        for val in [25, 15, -25, -15]:
+            m = pyo.ConcreteModel()
+            m.x = pyo.Var()
+            m.x.fix(val)
+            m.y = pyo.Var()
+            m.c = pyo.Constraint(expr=m.y == pyo.tanh(m.x))
+            self.tightener(m)
+            self.assertLessEqual(m.y.lb, math.tanh(val))
+            self.assertGreaterEqual(m.y.ub, math.tanh(val))
+
+        # infeasible constraints are still detected
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(expr=pyo.tanh(m.x) >= 2)
+        with self.assertRaises(InfeasibleConstraintException):
+            self.tightener(m)
+
+    def test_atanh_saturated(self):
+        # the solutions x = tanh(y) round to +-1 for |y| greater than
+        # about 19, which is outside the domain of atanh
+        for yl, yu in [(20, 30), (-30, -20)]:
+            m = pyo.ConcreteModel()
+            m.x = pyo.Var(bounds=(-1, 1))
+            m.y = pyo.Var(bounds=(yl, yu))
+            m.c = pyo.Constraint(expr=m.y == pyo.atanh(m.x))
+            self.tightener(m)
+            self.assertEqual(m.y.bounds, (yl, yu))
+            self.assertLessEqual(m.x.lb, math.tanh(yl))
+            self.assertGreaterEqual(m.x.ub, math.tanh(yu))
+
+    def test_cosh_near_zero(self):
+        # cosh is flat at 0, so roundoff error in the bounds on cosh(x)
+        # (here from adding a large constant) is amplified by acosh. This
+        # must not make FBBT remove feasible values of x.
+        for val, A in [(1e-6, 1e4), (1e-5, 1e4), (0, 1e4), (0, 123.456)]:
+            m = pyo.ConcreteModel()
+            m.x = pyo.Var()
+            m.x.fix(val)
+            m.y = pyo.Var()
+            m.c = pyo.Constraint(expr=m.y == A + pyo.cosh(m.x))
+            self.tightener(m)
+            self.assertLessEqual(m.y.lb, A + math.cosh(val))
+            self.assertGreaterEqual(m.y.ub, A + math.cosh(val))
+
+            m = pyo.ConcreteModel()
+            m.x = pyo.Var(bounds=(-1, 1))
+            m.y = pyo.Var(bounds=(A + math.cosh(val), A + math.cosh(val)))
+            m.c = pyo.Constraint(expr=m.y == A + pyo.cosh(m.x))
+            self.tightener(m)
+            self.assertLessEqual(m.x.lb, -val)
+            self.assertGreaterEqual(m.x.ub, val)
+
+        # infeasible constraints are still detected
+        for expr in (lambda x: pyo.cosh(x) <= 0.5, lambda x: pyo.cosh(x) <= 1 - 1e-6):
+            m = pyo.ConcreteModel()
+            m.x = pyo.Var()
+            m.c = pyo.Constraint(expr=expr(m.x))
+            with self.assertRaises(InfeasibleConstraintException):
+                self.tightener(m)
+
+    def test_compute_bounds_on_expr_hyperbolic(self):
+        # This is the example from #4125, which used to raise a KeyError
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var(bounds=(-1, 2))
+        expected = {
+            'tanh': (math.tanh(-1), math.tanh(2)),
+            'sinh': (math.sinh(-1), math.sinh(2)),
+            'cosh': (1, math.cosh(2)),
+            'asinh': (math.asinh(-1), math.asinh(2)),
+            'acosh': (0, math.acosh(2)),
+            'atanh': (None, None),
+        }
+        for f, bnds in expected.items():
+            self.assertEqual(compute_bounds_on_expr(getattr(pyo, f)(m.x)), bnds)
+
     @unittest.skipUnless(numpy_available, "Test requires numpy")
     def test_numpy_leaves(self):
         m = pyo.ConcreteModel()

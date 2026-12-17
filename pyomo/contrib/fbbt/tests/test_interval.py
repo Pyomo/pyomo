@@ -431,3 +431,195 @@ class TestInterval(IntervalTestBase, unittest.TestCase):
         self.atan = interval.atan
         self._inverse_power1 = interval._inverse_power1
         self._inverse_power2 = interval._inverse_power2
+
+    # The tests below cover functions that are not implemented in the
+    # appsi cmodel, so they are not part of IntervalTestBase
+
+    def _check_bounds(self, f, xl, xu, zl, zu):
+        x = np.linspace(xl, xu, 100)
+        if xl <= 0 <= xu:
+            x = np.append(x, 0)
+        _z = f(x)
+        self.assertTrue(np.all(zl <= _z + 1e-14 * np.maximum(1, abs(_z))))
+        self.assertTrue(np.all(zu >= _z - 1e-14 * np.maximum(1, abs(_z))))
+        # the bounds should be attained (up to roundoff error)
+        self.assertAlmostEqual(zl, min(_z), 12)
+        self.assertAlmostEqual(zu, max(_z), 12)
+
+    def test_sinh(self):
+        if not numpy_available:
+            raise unittest.SkipTest('Numpy is not available.')
+        x_bounds = [
+            (np.random.uniform(-5, -2), np.random.uniform(2, 5)),
+            (np.random.uniform(-5, -2), np.random.uniform(-2, 0)),
+            (np.random.uniform(0, 2), np.random.uniform(2, 5)),
+            (1.5, 1.5),
+        ]
+        for xl, xu in x_bounds:
+            zl, zu = interval.sinh(xl, xu)
+            self._check_bounds(np.sinh, xl, xu, zl, zu)
+        inf = interval.inf
+        self.assertEqual(interval.sinh(-inf, inf), (-inf, inf))
+        self.assertEqual(interval.sinh(-inf, 0), (-inf, 0))
+        self.assertEqual(interval.sinh(0, inf), (0, inf))
+        # math.sinh raises an OverflowError for these values
+        self.assertEqual(interval.sinh(-1000, 1000), (-inf, inf))
+        self.assertEqual(interval.sinh(1000, 2000), (inf, inf))
+        self.assertEqual(interval.sinh(-2000, -1000), (-inf, -inf))
+
+    def test_cosh(self):
+        if not numpy_available:
+            raise unittest.SkipTest('Numpy is not available.')
+        x_bounds = [
+            (np.random.uniform(-5, -2), np.random.uniform(2, 5)),
+            (np.random.uniform(-5, -2), np.random.uniform(0, 2)),
+            (np.random.uniform(-2, 0), np.random.uniform(2, 5)),
+            (np.random.uniform(-5, -2), np.random.uniform(-2, 0)),
+            (np.random.uniform(0, 2), np.random.uniform(2, 5)),
+            (-2, 0),
+            (0, 2),
+            (1.5, 1.5),
+        ]
+        for xl, xu in x_bounds:
+            zl, zu = interval.cosh(xl, xu)
+            self._check_bounds(np.cosh, xl, xu, zl, zu)
+            if xl <= 0 <= xu:
+                self.assertEqual(zl, 1)
+        inf = interval.inf
+        self.assertEqual(interval.cosh(-inf, inf), (1, inf))
+        self.assertEqual(interval.cosh(-inf, -1), (math.cosh(1), inf))
+        self.assertEqual(interval.cosh(2, inf), (math.cosh(2), inf))
+        # math.cosh raises an OverflowError for these values
+        self.assertEqual(interval.cosh(-1000, 1), (1, inf))
+        self.assertEqual(interval.cosh(1000, 2000), (inf, inf))
+
+    def test_tanh(self):
+        if not numpy_available:
+            raise unittest.SkipTest('Numpy is not available.')
+        x_bounds = [
+            (np.random.uniform(-5, -2), np.random.uniform(2, 5)),
+            (np.random.uniform(-5, -2), np.random.uniform(-2, 0)),
+            (np.random.uniform(0, 2), np.random.uniform(2, 5)),
+            (1.5, 1.5),
+        ]
+        for xl, xu in x_bounds:
+            zl, zu = interval.tanh(xl, xu)
+            self._check_bounds(np.tanh, xl, xu, zl, zu)
+        inf = interval.inf
+        self.assertEqual(interval.tanh(-inf, inf), (-1, 1))
+        self.assertEqual(interval.tanh(-inf, 0), (-1, 0))
+        self.assertEqual(interval.tanh(0, inf), (0, 1))
+
+    def test_asinh(self):
+        if not numpy_available:
+            raise unittest.SkipTest('Numpy is not available.')
+        x_bounds = [
+            (np.random.uniform(-5, -2), np.random.uniform(2, 5)),
+            (np.random.uniform(-5, -2), np.random.uniform(-2, 0)),
+            (np.random.uniform(0, 2), np.random.uniform(2, 5)),
+            (1.5, 1.5),
+        ]
+        for xl, xu in x_bounds:
+            zl, zu = interval.asinh(xl, xu)
+            self._check_bounds(np.arcsinh, xl, xu, zl, zu)
+        inf = interval.inf
+        self.assertEqual(interval.asinh(-inf, inf), (-inf, inf))
+        self.assertEqual(interval.asinh(-inf, 0), (-inf, 0))
+        self.assertEqual(interval.asinh(0, inf), (0, inf))
+
+    def test_acosh(self):
+        if not numpy_available:
+            raise unittest.SkipTest('Numpy is not available.')
+        x_bounds = [
+            (np.random.uniform(1, 2), np.random.uniform(2, 5)),
+            (1, np.random.uniform(2, 5)),
+            (1.5, 1.5),
+        ]
+        for xl, xu in x_bounds:
+            zl, zu = interval.acosh(xl, xu)
+            self._check_bounds(np.arccosh, xl, xu, zl, zu)
+        inf = interval.inf
+        self.assertEqual(interval.acosh(1, inf), (0, inf))
+        self.assertEqual(interval.acosh(-inf, inf), (0, inf))
+        # the part of the bounds outside the domain [1, inf) is ignored
+        self.assertEqual(interval.acosh(-2, 3), (0, math.acosh(3)))
+        self.assertEqual(interval.acosh(0.5, 3), (0, math.acosh(3)))
+        self.assertEqual(interval.acosh(-2, 0.5), (0, 0))
+
+    def test_atanh(self):
+        if not numpy_available:
+            raise unittest.SkipTest('Numpy is not available.')
+        x_bounds = [
+            (np.random.uniform(-0.9, -0.5), np.random.uniform(0.5, 0.9)),
+            (np.random.uniform(-0.9, -0.5), np.random.uniform(-0.5, 0)),
+            (np.random.uniform(0, 0.5), np.random.uniform(0.5, 0.9)),
+            (0.5, 0.5),
+        ]
+        for xl, xu in x_bounds:
+            zl, zu = interval.atanh(xl, xu)
+            self._check_bounds(np.arctanh, xl, xu, zl, zu)
+        inf = interval.inf
+        self.assertEqual(interval.atanh(-1, 1), (-inf, inf))
+        self.assertEqual(interval.atanh(-inf, inf), (-inf, inf))
+        # the part of the bounds outside the domain (-1, 1) is ignored
+        self.assertEqual(interval.atanh(-2, 0.5), (-inf, math.atanh(0.5)))
+        self.assertEqual(interval.atanh(-0.5, 2), (math.atanh(-0.5), inf))
+        self.assertEqual(interval.atanh(-3, -2), (-inf, -inf))
+        self.assertEqual(interval.atanh(2, 3), (inf, inf))
+
+    def test_inverse_cosh(self):
+        inf = interval.inf
+        zl, zu = math.cosh(1), math.cosh(2)
+        lb, ub = interval._inverse_cosh(zl, zu, -inf, inf, 1e-8)
+        self.assertAlmostEqual(lb, -2)
+        self.assertAlmostEqual(ub, 2)
+        # the original bounds on x exclude one of the two branches
+        lb, ub = interval._inverse_cosh(zl, zu, 0, inf, 1e-8)
+        self.assertAlmostEqual(lb, 1)
+        self.assertAlmostEqual(ub, 2)
+        lb, ub = interval._inverse_cosh(zl, zu, -0.5, 5, 1e-8)
+        self.assertAlmostEqual(lb, 1)
+        self.assertAlmostEqual(ub, 2)
+        lb, ub = interval._inverse_cosh(zl, zu, -inf, 0, 1e-8)
+        self.assertAlmostEqual(lb, -2)
+        self.assertAlmostEqual(ub, -1)
+        lb, ub = interval._inverse_cosh(zl, zu, -5, 0.5, 1e-8)
+        self.assertAlmostEqual(lb, -2)
+        self.assertAlmostEqual(ub, -1)
+        # neither branch is excluded
+        lb, ub = interval._inverse_cosh(zl, zu, -1.5, 1.5, 1e-8)
+        self.assertAlmostEqual(lb, -2)
+        self.assertAlmostEqual(ub, 2)
+        # cosh(x) <= 1 only at x = 0, but the bounds on cosh(x) are
+        # relaxed by feasibility_tol
+        lb, ub = interval._inverse_cosh(0, 1, -inf, inf, 1e-8)
+        self.assertAlmostEqual(lb, -math.acosh(1 + 1e-8), 12)
+        self.assertAlmostEqual(ub, math.acosh(1 + 1e-8), 12)
+        self.assertLess(ub, 2e-4)
+        self.assertEqual(interval._inverse_cosh(1, inf, -inf, inf, 1e-8), (-inf, inf))
+        self.assertEqual(interval._inverse_cosh(1, inf, 0.5, inf, 1e-8), (0, inf))
+        with self.assertRaises(InfeasibleConstraintException):
+            interval._inverse_cosh(0, 0.5, -inf, inf, 1e-8)
+
+    def test_inverse_unary_sampled(self):
+        # The bounds returned by the inverse functions must contain
+        # every x in the original bounds that maps into [zl, zu]
+        if not numpy_available:
+            raise unittest.SkipTest('Numpy is not available.')
+        cases = [(np.cosh, interval._inverse_cosh, True)]
+        for f, inv_f, uses_orig_bounds in cases:
+            for _ in range(100):
+                orig_xl, orig_xu = sorted(np.random.uniform(-5, 5, 2))
+                zl, zu = sorted(np.random.uniform(-2, 30, 2))
+                x = np.linspace(orig_xl, orig_xu, 200)
+                x = x[(zl <= f(x)) & (f(x) <= zu)]
+                try:
+                    if uses_orig_bounds:
+                        xl, xu = inv_f(zl, zu, orig_xl, orig_xu, 1e-8)
+                    else:
+                        xl, xu = inv_f(zl, zu, 1e-8)
+                except InfeasibleConstraintException:
+                    self.assertEqual(len(x), 0)
+                    continue
+                self.assertTrue(np.all(xl <= x + 1e-12))
+                self.assertTrue(np.all(xu >= x - 1e-12))
