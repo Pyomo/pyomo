@@ -1362,9 +1362,9 @@ class TestFBBT(FbbtTestBase, unittest.TestCase):
         self.assertEqual(m.x.bounds, (3, 7))
         self.assertEqual(m.u.bounds, (3, 8))
 
-    # The hyperbolic functions are not supported by APPSI's cmodel. If
-    # we ever port them into APPSI, then these tests can be moved into
-    # the base class.
+    # The hyperbolic, ceil, and floor functions are not supported by
+    # APPSI's cmodel. If we ever port them into APPSI, then these tests
+    # can be moved into the base class.
 
     def test_sinh(self):
         m = pyo.Block(concrete=True)
@@ -1627,6 +1627,100 @@ class TestFBBT(FbbtTestBase, unittest.TestCase):
         }
         for f, bnds in expected.items():
             self.assertEqual(compute_bounds_on_expr(getattr(pyo, f)(m.x)), bnds)
+
+    def test_floor(self):
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(
+            expr=pyo.inequality(body=pyo.floor(m.x), lower=0.5, upper=2.5)
+        )
+        self.tightener(m)
+        self.assertEqual(pyo.value(m.x.lb), 1)
+        self.assertEqual(pyo.value(m.x.ub), 3)
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var(bounds=(-1.5, 2.5))
+        m.y = pyo.Var()
+        m.c = pyo.Constraint(expr=m.y == pyo.floor(m.x))
+        self.tightener(m)
+        self.assertEqual(pyo.value(m.y.lb), -2)
+        self.assertEqual(pyo.value(m.y.ub), 2)
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(
+            expr=pyo.inequality(body=pyo.floor(m.x), lower=0.2, upper=0.8)
+        )
+        with self.assertRaises(InfeasibleConstraintException):
+            self.tightener(m)
+
+    def test_ceil(self):
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(
+            expr=pyo.inequality(body=pyo.ceil(m.x), lower=0.5, upper=2.5)
+        )
+        self.tightener(m)
+        self.assertEqual(pyo.value(m.x.lb), 0)
+        self.assertEqual(pyo.value(m.x.ub), 2)
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var(bounds=(-1.5, 2.5))
+        m.y = pyo.Var()
+        m.c = pyo.Constraint(expr=m.y == pyo.ceil(m.x))
+        self.tightener(m)
+        self.assertEqual(pyo.value(m.y.lb), -1)
+        self.assertEqual(pyo.value(m.y.ub), 3)
+
+        m = pyo.Block(concrete=True)
+        m.x = pyo.Var()
+        m.c = pyo.Constraint(
+            expr=pyo.inequality(body=pyo.ceil(m.x), lower=0.2, upper=0.8)
+        )
+        with self.assertRaises(InfeasibleConstraintException):
+            self.tightener(m)
+
+    def test_ceil_floor_roundoff(self):
+        # FBBT on c1 can move the bounds on x by roundoff error (e.g.,
+        # from 3 to 3.0000000000000004), but x = y = 3 is still a solution
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var(bounds=(3, 100))
+        m.z = pyo.Var()
+        m.y = pyo.Var(bounds=(None, 3))
+        m.c1 = pyo.Constraint(expr=m.z == pyo.log(m.x))
+        m.c2 = pyo.Constraint(expr=m.y == pyo.ceil(m.x))
+        self.tightener(m)
+        self.assertEqual(m.y.bounds, (3, 3))
+        self.assertAlmostEqual(m.x.lb, 3)
+        self.assertAlmostEqual(m.x.ub, 3)
+
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var(bounds=(0.01, 3))
+        m.z = pyo.Var()
+        m.y = pyo.Var(bounds=(3, None))
+        m.c1 = pyo.Constraint(expr=m.z == pyo.sqrt(m.x))
+        m.c2 = pyo.Constraint(expr=m.y == pyo.floor(m.x))
+        self.tightener(m)
+        self.assertEqual(m.y.bounds, (3, 3))
+        self.assertAlmostEqual(m.x.lb, 3)
+        self.assertAlmostEqual(m.x.ub, 3)
+
+        # the same, but without relying on the roundoff error of log/sqrt
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var(bounds=(3.0000000000000004, 100))
+        m.y = pyo.Var(bounds=(None, 3))
+        m.c = pyo.Constraint(expr=m.y == pyo.ceil(m.x))
+        self.assertEqual(compute_bounds_on_expr(pyo.ceil(m.x)), (3, 100))
+        self.tightener(m)
+        self.assertEqual(m.y.bounds, (3, 3))
+
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var(bounds=(0, 2.9999999999999996))
+        m.y = pyo.Var(bounds=(3, None))
+        m.c = pyo.Constraint(expr=m.y == pyo.floor(m.x))
+        self.assertEqual(compute_bounds_on_expr(pyo.floor(m.x)), (0, 3))
+        self.tightener(m)
+        self.assertEqual(m.y.bounds, (3, 3))
 
     @unittest.skipUnless(numpy_available, "Test requires numpy")
     def test_numpy_leaves(self):

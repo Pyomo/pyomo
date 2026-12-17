@@ -387,6 +387,32 @@ def _prop_bnds_leaf_to_root_atanh(visitor, node, arg):
     bnds_dict[node] = interval.atanh(*bnds_dict[arg])
 
 
+def _prop_bnds_leaf_to_root_ceil(visitor, node, arg):
+    """
+
+    Parameters
+    ----------
+    visitor: _FBBTVisitorLeafToRoot
+    node: pyomo.core.expr.numeric_expr.UnaryFunctionExpression
+    arg: UnaryFunctionExpression arg
+    """
+    bnds_dict = visitor.bnds_dict
+    bnds_dict[node] = interval.ceil(*bnds_dict[arg], visitor.feasibility_tol)
+
+
+def _prop_bnds_leaf_to_root_floor(visitor, node, arg):
+    """
+
+    Parameters
+    ----------
+    visitor: _FBBTVisitorLeafToRoot
+    node: pyomo.core.expr.numeric_expr.UnaryFunctionExpression
+    arg: UnaryFunctionExpression arg
+    """
+    bnds_dict = visitor.bnds_dict
+    bnds_dict[node] = interval.floor(*bnds_dict[arg], visitor.feasibility_tol)
+
+
 def _prop_bnds_leaf_to_root_sqrt(visitor, node, arg):
     """
 
@@ -429,6 +455,8 @@ _unary_leaf_to_root_map = defaultdict(
         'asinh': _prop_bnds_leaf_to_root_asinh,
         'acosh': _prop_bnds_leaf_to_root_acosh,
         'atanh': _prop_bnds_leaf_to_root_atanh,
+        'ceil': _prop_bnds_leaf_to_root_ceil,
+        'floor': _prop_bnds_leaf_to_root_floor,
         'sqrt': _prop_bnds_leaf_to_root_sqrt,
         'abs': _prop_bnds_leaf_to_root_abs,
     },
@@ -1169,6 +1197,58 @@ def _prop_bnds_root_to_leaf_atanh(node, bnds_dict, feasibility_tol):
     bnds_dict[arg] = (lb1, ub1)
 
 
+def _prop_bnds_root_to_leaf_ceil(node, bnds_dict, feasibility_tol):
+    """
+
+    Parameters
+    ----------
+    node: pyomo.core.expr.numeric_expr.UnaryFunctionExpression
+    bnds_dict: ComponentMap
+    feasibility_tol: float
+        If the bounds computed on the body of a constraint violate the bounds of the constraint by more than
+        feasibility_tol, then the constraint is considered infeasible and an exception is raised. This tolerance
+        is also used when performing certain interval arithmetic operations to ensure that none of the feasible
+        region is removed due to floating point arithmetic and to prevent math domain errors (a larger value
+        is more conservative).
+    """
+    assert len(node.args) == 1
+    arg = node.args[0]
+    lb0, ub0 = bnds_dict[node]
+    lb1, ub1 = bnds_dict[arg]
+    _lb1, _ub1 = interval._inverse_ceil(lb0, ub0, feasibility_tol)
+    if _lb1 > lb1:
+        lb1 = _lb1
+    if _ub1 < ub1:
+        ub1 = _ub1
+    bnds_dict[arg] = (lb1, ub1)
+
+
+def _prop_bnds_root_to_leaf_floor(node, bnds_dict, feasibility_tol):
+    """
+
+    Parameters
+    ----------
+    node: pyomo.core.expr.numeric_expr.UnaryFunctionExpression
+    bnds_dict: ComponentMap
+    feasibility_tol: float
+        If the bounds computed on the body of a constraint violate the bounds of the constraint by more than
+        feasibility_tol, then the constraint is considered infeasible and an exception is raised. This tolerance
+        is also used when performing certain interval arithmetic operations to ensure that none of the feasible
+        region is removed due to floating point arithmetic and to prevent math domain errors (a larger value
+        is more conservative).
+    """
+    assert len(node.args) == 1
+    arg = node.args[0]
+    lb0, ub0 = bnds_dict[node]
+    lb1, ub1 = bnds_dict[arg]
+    _lb1, _ub1 = interval._inverse_floor(lb0, ub0, feasibility_tol)
+    if _lb1 > lb1:
+        lb1 = _lb1
+    if _ub1 < ub1:
+        ub1 = _ub1
+    bnds_dict[arg] = (lb1, ub1)
+
+
 def _prop_bnds_root_to_leaf_abs(node, bnds_dict, feasibility_tol):
     assert len(node.args) == 1
     arg = node.args[0]
@@ -1198,6 +1278,8 @@ _unary_root_to_leaf_map['tanh'] = _prop_bnds_root_to_leaf_tanh
 _unary_root_to_leaf_map['asinh'] = _prop_bnds_root_to_leaf_asinh
 _unary_root_to_leaf_map['acosh'] = _prop_bnds_root_to_leaf_acosh
 _unary_root_to_leaf_map['atanh'] = _prop_bnds_root_to_leaf_atanh
+_unary_root_to_leaf_map['ceil'] = _prop_bnds_root_to_leaf_ceil
+_unary_root_to_leaf_map['floor'] = _prop_bnds_root_to_leaf_floor
 _unary_root_to_leaf_map['sqrt'] = _prop_bnds_root_to_leaf_sqrt
 _unary_root_to_leaf_map['abs'] = _prop_bnds_root_to_leaf_abs
 

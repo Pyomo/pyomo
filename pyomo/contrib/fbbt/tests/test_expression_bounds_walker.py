@@ -26,6 +26,8 @@ from pyomo.environ import (
     asinh,
     acosh,
     atanh,
+    ceil,
+    floor,
     sqrt,
     inequality,
     Expr_if,
@@ -245,6 +247,26 @@ class TestExpressionBoundsWalker(unittest.TestCase):
         lb, ub = visitor.walk_expression(atanh(m.x))
         self.assertEqual(lb, -inf)
         self.assertEqual(ub, inf)
+
+    def test_ceil_bounds(self):
+        m = self.make_model()
+        visitor = ExpressionBoundsVisitor()
+        lb, ub = visitor.walk_expression(ceil(m.z))
+        self.assertEqual(lb, 1)
+        self.assertEqual(ub, 1)
+        lb, ub = visitor.walk_expression(ceil(m.x + m.z))
+        self.assertEqual(lb, -1)
+        self.assertEqual(ub, 5)
+
+    def test_floor_bounds(self):
+        m = self.make_model()
+        visitor = ExpressionBoundsVisitor()
+        lb, ub = visitor.walk_expression(floor(m.z))
+        self.assertEqual(lb, 0)
+        self.assertEqual(ub, 0)
+        lb, ub = visitor.walk_expression(floor(m.x + m.z))
+        self.assertEqual(lb, -2)
+        self.assertEqual(ub, 4)
 
     def test_sqrt_bounds(self):
         m = self.make_model()

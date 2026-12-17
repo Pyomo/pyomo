@@ -601,12 +601,70 @@ class TestInterval(IntervalTestBase, unittest.TestCase):
         with self.assertRaises(InfeasibleConstraintException):
             interval._inverse_cosh(0, 0.5, -inf, inf, 1e-8)
 
+    def test_floor(self):
+        inf = interval.inf
+        tol = 1e-8
+        self.assertEqual(interval.floor(-2.5, 2.8, tol), (-3, 2))
+        self.assertEqual(interval.floor(-2, 3, tol), (-2, 3))
+        self.assertEqual(interval.floor(0.2, 0.8, tol), (0, 0))
+        self.assertEqual(interval.floor(-inf, 2.5, tol), (-inf, 2))
+        self.assertEqual(interval.floor(-2.5, inf, tol), (-3, inf))
+        self.assertEqual(interval.floor(-inf, inf, tol), (-inf, inf))
+        # roundoff error just below an integer upper bound is ignored
+        self.assertEqual(interval.floor(0.5, 2.9999999999999996, tol), (0, 3))
+        # but not for the lower bound, where it only loosens the bounds
+        self.assertEqual(interval.floor(2.9999999999999996, 5, tol), (2, 5))
+
+    def test_ceil(self):
+        inf = interval.inf
+        tol = 1e-8
+        self.assertEqual(interval.ceil(-2.5, 2.8, tol), (-2, 3))
+        self.assertEqual(interval.ceil(-2, 3, tol), (-2, 3))
+        self.assertEqual(interval.ceil(0.2, 0.8, tol), (1, 1))
+        self.assertEqual(interval.ceil(-inf, 2.5, tol), (-inf, 3))
+        self.assertEqual(interval.ceil(-2.5, inf, tol), (-2, inf))
+        self.assertEqual(interval.ceil(-inf, inf, tol), (-inf, inf))
+        # roundoff error just above an integer lower bound is ignored
+        self.assertEqual(interval.ceil(3.0000000000000004, 5.5, tol), (3, 6))
+        # but not for the upper bound, where it only loosens the bounds
+        self.assertEqual(interval.ceil(0.5, 3.0000000000000004, tol), (1, 4))
+
+    def test_inverse_floor(self):
+        inf = interval.inf
+        self.assertEqual(interval._inverse_floor(1, 3, 1e-8), (1, 4))
+        self.assertEqual(interval._inverse_floor(0.5, 2.5, 1e-8), (1, 3))
+        self.assertEqual(interval._inverse_floor(-2.5, -0.5, 1e-8), (-2, 0))
+        # roundoff error in the bounds on floor(x) is ignored
+        self.assertEqual(interval._inverse_floor(1 + 1e-12, 3 - 1e-12, 1e-8), (1, 4))
+        self.assertEqual(interval._inverse_floor(-inf, 2.5, 1e-8), (-inf, 3))
+        self.assertEqual(interval._inverse_floor(0.5, inf, 1e-8), (1, inf))
+        self.assertEqual(interval._inverse_floor(-inf, inf, 1e-8), (-inf, inf))
+        with self.assertRaises(InfeasibleConstraintException):
+            interval._inverse_floor(0.2, 0.8, 1e-8)
+
+    def test_inverse_ceil(self):
+        inf = interval.inf
+        self.assertEqual(interval._inverse_ceil(1, 3, 1e-8), (0, 3))
+        self.assertEqual(interval._inverse_ceil(0.5, 2.5, 1e-8), (0, 2))
+        self.assertEqual(interval._inverse_ceil(-2.5, -0.5, 1e-8), (-3, -1))
+        # roundoff error in the bounds on ceil(x) is ignored
+        self.assertEqual(interval._inverse_ceil(1 + 1e-12, 3 - 1e-12, 1e-8), (0, 3))
+        self.assertEqual(interval._inverse_ceil(-inf, 2.5, 1e-8), (-inf, 2))
+        self.assertEqual(interval._inverse_ceil(0.5, inf, 1e-8), (0, inf))
+        self.assertEqual(interval._inverse_ceil(-inf, inf, 1e-8), (-inf, inf))
+        with self.assertRaises(InfeasibleConstraintException):
+            interval._inverse_ceil(0.2, 0.8, 1e-8)
+
     def test_inverse_unary_sampled(self):
         # The bounds returned by the inverse functions must contain
         # every x in the original bounds that maps into [zl, zu]
         if not numpy_available:
             raise unittest.SkipTest('Numpy is not available.')
-        cases = [(np.cosh, interval._inverse_cosh, True)]
+        cases = [
+            (np.cosh, interval._inverse_cosh, True),
+            (np.floor, interval._inverse_floor, False),
+            (np.ceil, interval._inverse_ceil, False),
+        ]
         for f, inv_f, uses_orig_bounds in cases:
             for _ in range(100):
                 orig_xl, orig_xu = sorted(np.random.uniform(-5, 5, 2))

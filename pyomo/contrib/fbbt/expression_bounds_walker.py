@@ -23,10 +23,12 @@ from pyomo.contrib.fbbt.interval import (
     asinh,
     atan,
     atanh,
+    ceil,
     cos,
     cosh,
     div,
     exp,
+    floor,
     interval_abs,
     log,
     log10,
@@ -238,6 +240,14 @@ def _handle_atanh(visitor, node, arg):
     return atanh(*arg)
 
 
+def _handle_ceil(visitor, node, arg):
+    return ceil(*arg, visitor.feasibility_tol)
+
+
+def _handle_floor(visitor, node, arg):
+    return floor(*arg, visitor.feasibility_tol)
+
+
 def _handle_sqrt(visitor, node, arg):
     return power(*arg, 0.5, 0.5, feasibility_tol=visitor.feasibility_tol)
 
@@ -291,6 +301,8 @@ _unary_function_dispatcher = {
     'asinh': _handle_asinh,
     'acosh': _handle_acosh,
     'atanh': _handle_atanh,
+    'ceil': _handle_ceil,
+    'floor': _handle_floor,
     'sqrt': _handle_sqrt,
 }
 
