@@ -74,17 +74,15 @@ jobs:
         if: steps.check.outputs.close == 'true'
         uses: actions/github-script@v7
         env:
-          CLOSE_MESSAGE: >    
-            Thank you for opening a pull request and for your interest in Pyomo!
-            We welcome contributions from the wider development community and
-            are thrilled that you would like to contribute to Pyomo.
-            
-            At this time, pull requests are limited to members of the Pyomo
-            organization. As a result, your pull request has been closed
-            automatically.
-            
-            The [Contribution Guide](https://pyomo.readthedocs.io/en/latest/contribution_guide.html)
-            explains how to join and become one of our collaborators.
+          CLOSE_MESSAGE: "\
+            Thank you for opening a pull request and for your interest in Pyomo! \
+            We welcome contributions from the wider development community and \
+            are thrilled that you would like to contribute to Pyomo.\n\n\
+            At this time, pull requests are limited to members of the Pyomo \
+            organization. As a result, your pull request has been closed \
+            automatically.\n\n\
+            The [Contribution Guide](https://pyomo.readthedocs.io/en/latest/contribution_guide.html) \
+            explains how to join and become one of our collaborators."
         with:
           # Uses the workflow's own token, so the comment comes from github-actions[bot].
           script: |
