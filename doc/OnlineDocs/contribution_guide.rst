@@ -10,7 +10,8 @@ via GitHub pull requests (PRs).
 .. important::
 
    In response to the recent volume of (mostly AI-generated) PRs, the
-   Pyomo project currently only accepts PRs from known collaborators.
+   Pyomo project currently only accepts PRs from registered collaborators.
+   PRs from users outside of the Pyomo organization are automatically closed.
    We welcome any and all interested developers to join as
    collaborators: simply attend a Developers' call and request to be added.
 
