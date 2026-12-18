@@ -45,6 +45,11 @@ class Integral(Expression):
         Function returning the expression being integrated
     """
 
+    # References to an Integral should be constructed as Expression containers
+    # rather than Integral containers, since Integral.__init__ requires a
+    # ContinuousSet and an integrand rule/expr.
+    _reference_ctype = Expression
+
     def __new__(cls, *args, **kwds):
         if cls != Integral:
             return super(Integral, cls).__new__(cls)

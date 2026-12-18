@@ -681,7 +681,7 @@ def Reference(reference, ctype=NOTSET):
         else:
             index = UnindexedComponent_ReferenceSet
         if ctype is NOTSET:
-            ctype = reference.ctype
+            ctype = getattr(reference.ctype, '_reference_ctype', reference.ctype)
         reference = reference[...]
         _data = _ReferenceDict(reference)
         # index and ctype are now set; no need to iterate over the slice
@@ -690,7 +690,7 @@ def Reference(reference, ctype=NOTSET):
         slice_idx = None
         index = UnindexedComponent_ReferenceSet
         if ctype is NOTSET:
-            ctype = reference.ctype
+            ctype = getattr(reference.ctype, '_reference_ctype', reference.ctype)
         reference = IndexedComponent_slice(reference.parent_component())[
             reference.index()
         ]
@@ -733,7 +733,7 @@ def Reference(reference, ctype=NOTSET):
         # was provided, the index_set (determined by slice_index).
         #
         if ctype is NOTSET:
-            ctypes.add(obj.ctype)
+            ctypes.add(getattr(obj.ctype, '_reference_ctype', obj.ctype))
             if not isinstance(obj, ComponentData):
                 # This object is not a ComponentData (likely it is a pure
                 # IndexedComponent container).  As the Reference will treat

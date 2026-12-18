@@ -69,6 +69,12 @@ class DerivativeVar(Var):
     # _expr       An expression representing the discretization equations
     #             linking the :class:`DerivativeVar` to its state :class:`Var`.
 
+    # References to a DerivativeVar should be constructed as Var containers
+    # rather than DerivativeVar containers, since DerivativeVar.__init__
+    # requires a state Var and discretization iterates over DerivativeVar
+    # components.
+    _reference_ctype = Var
+
     def __init__(self, sVar, **kwds):
         if not isinstance(sVar, Var):
             raise DAE_Error(

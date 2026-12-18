@@ -170,6 +170,63 @@ class TestDerivativeVar(unittest.TestCase):
         self.assertTrue(m.dv3.ctype is Var)
         self.assertTrue(m.dv3.is_fully_discretized())
 
+    def test_reference_to_derivative_var(self):
+        from pyomo.environ import Reference
+
+        m = ConcreteModel()
+        m.time = ContinuousSet(bounds=(0, 1))
+        m.time.remove(1)
+        m.x = Var(m.time)
+        m.dxdt = DerivativeVar(m.x, wrt=m.time)
+
+        m.ref_x = Reference(m.x)
+        m.ref_dxdt = Reference(m.dxdt)
+        m.ref_dxdt_slice = Reference(m.dxdt[:])
+        m.ref_dxdt_data = Reference(m.dxdt[0])
+        m.ref_mixed = Reference([m.x[0], m.dxdt[0]])
+
+        for ref in (m.ref_dxdt, m.ref_dxdt_slice, m.ref_dxdt_data, m.ref_mixed):
+            self.assertIs(ref.ctype, Var)
+            self.assertTrue(ref.is_reference())
+
+        self.assertIs(m.ref_dxdt[0], m.dxdt[0])
+        self.assertIs(m.ref_dxdt_slice[0], m.dxdt[0])
+        self.assertIs(m.ref_dxdt_data[None], m.dxdt[0])
+        self.assertIs(m.ref_mixed[0], m.x[0])
+        self.assertIs(m.ref_mixed[1], m.dxdt[0])
+
+        # References created before discretization should not interfere with
+        # DAE discretization and should track newly added discretization points.
+        m2 = ConcreteModel()
+        m2.t = ContinuousSet(bounds=(0, 1))
+        m2.v = Var(m2.t)
+        m2.dv = DerivativeVar(m2.v, wrt=m2.t)
+        m2.ref_dv = Reference(m2.dv)
+
+        TransformationFactory('dae.finite_difference').apply_to(m2, nfe=2)
+        self.assertIs(m2.dv.ctype, Var)
+        self.assertEqual(list(m2.ref_dv.keys()), list(m2.t))
+        for t in m2.t:
+            self.assertIs(m2.ref_dv[t], m2.dv[t])
+
+    def test_reference_to_integral(self):
+        from pyomo.dae import Integral
+        from pyomo.environ import Expression, Reference
+
+        m = ConcreteModel()
+        m.t = ContinuousSet(bounds=(0, 1))
+        m.s = Set(initialize=[1, 2])
+        m.v = Var(m.s, m.t)
+        m.integ = Integral(m.s, m.t, wrt=m.t, rule=lambda m, s, t: m.v[s, t])
+
+        m.ref_integ = Reference(m.integ)
+        m.ref_integ_slice = Reference(m.integ[:])
+        self.assertIs(m.ref_integ.ctype, Expression)
+        self.assertIs(m.ref_integ_slice.ctype, Expression)
+        self.assertTrue(m.ref_integ.is_reference())
+        self.assertIs(m.ref_integ[1], m.integ[1])
+        self.assertIs(m.ref_integ_slice[2], m.integ[2])
+
 
 if __name__ == "__main__":
     unittest.main()
