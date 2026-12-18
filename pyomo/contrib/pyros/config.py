@@ -642,12 +642,6 @@ def pyros_config():
                   uncertain parameter realization.
 
                 By default, `ObjectiveType.nominal` is chosen.
-
-                A worst-case objective focus is required for certification
-                of robust optimality of the final solution(s) returned
-                by PyROS.
-                If a nominal objective focus is chosen, then only robust
-                feasibility is guaranteed.
                 """),
         ),
     )
@@ -697,12 +691,10 @@ def pyros_config():
                 True to solve all master problems with the subordinate
                 global solver, False to solve all master problems with
                 the subordinate local solver.
-                Along with a worst-case objective focus
-                (see argument `objective_focus`),
-                solving the master problems to global optimality is required
+                Solving the master problems to global optimality is required
                 for certification
-                of robust optimality of the final solution(s) returned
-                by PyROS. Otherwise, only robust feasibility is guaranteed.
+                of robust global optimality of the final solution(s) returned
+                by PyROS.
                 """),
         ),
     )

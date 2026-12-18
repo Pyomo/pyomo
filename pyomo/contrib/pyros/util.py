@@ -496,26 +496,37 @@ def setup_pyros_logger(name=DEFAULT_LOGGER_NAME):
 
 
 class pyrosTerminationCondition(Enum):
-    """Enumeration of all possible PyROS termination conditions."""
+    """
+    An indicator for the reason that the PyROS solver
+    terminated.
 
-    robust_feasible = 0
-    """Final solution is robust feasible."""
+    Note that optimality and infeasibility guarantees are
+    specific to the user's choice of objective focus and,
+    where applicable, decision rule approximation.
+    """
 
-    robust_optimal = 1
-    """Final solution is robust optimal."""
+    robust_optimal = "robust_optimal"
+    """Converged to a robust (globally) optimal solution."""
 
-    robust_infeasible = 2
-    """Problem is robust infeasible."""
+    robust_locally_optimal = "robust_locally_optimal"
+    """Converged to a robust locally optimal solution."""
 
-    max_iter = 3
-    """Maximum number of GRCS iteration reached."""
+    robust_infeasible = "robust_infeasible"
+    """Problem was proven to be robust infeasible."""
 
-    subsolver_error = 4
-    """Subsolver(s) provided could not solve a subproblem to
-    an acceptable termination status."""
+    robust_locally_infeasible = "robust_locally_infeasible"
+    """A local infeasibility was encountered when attempting to solve
+    the master problem. Problem may be robust infeasible."""
 
-    time_out = 5
-    """Maximum allowable time exceeded."""
+    max_iter = "max_iter"
+    """Maximum number of PyROS iterations reached."""
+
+    subsolver_error = "subsolver_error"
+    """Provided subordinate solver(s) could not solve a subproblem to
+    an acceptable status."""
+
+    time_out = "time_out"
+    """Maximum allowable time reached."""
 
     @property
     def message(self):
@@ -524,14 +535,16 @@ class pyrosTerminationCondition(Enum):
         termination condition.
         """
         message_dict = {
-            self.robust_optimal: "Robust optimal solution identified.",
-            self.robust_feasible: "Robust feasible solution identified.",
+            self.robust_optimal: "Robust (globally) optimal solution identified.",
+            self.robust_locally_optimal: "Robust locally optimal solution identified.",
             self.robust_infeasible: "Problem is robust infeasible.",
+            self.robust_locally_infeasible: (
+                "Local infeasibility encountered. Problem may be robust infeasible."
+            ),
             self.time_out: "Maximum allowable time exceeded.",
             self.max_iter: "Maximum number of iterations reached.",
             self.subsolver_error: (
-                "Subordinate optimizer(s) could not solve a subproblem "
-                "to an acceptable status."
+                "Subordinate solver(s) returned unacceptable termination status."
             ),
         }
         return message_dict[self]

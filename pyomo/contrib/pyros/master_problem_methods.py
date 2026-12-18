@@ -18,10 +18,10 @@ from pyomo.core.base import ConcreteModel, Block, Var, Objective, Constraint
 from pyomo.core.base.set_types import NonNegativeIntegers, NonNegativeReals
 from pyomo.core.expr import identify_variables, value
 from pyomo.core.util import prod
-from pyomo.opt import TerminationCondition as tc
+from pyomo.opt import TerminationCondition as tc, check_optimal_termination
 from pyomo.repn.standard_repn import generate_standard_repn
 
-from pyomo.contrib.pyros.solve_data import MasterResults
+from pyomo.contrib.pyros.solve_data import MasterResults, MasterTerminationCondition
 from pyomo.contrib.pyros.util import (
     call_solver,
     DR_POLISHING_PARAM_PRODUCT_ZERO_TOL,
@@ -31,7 +31,6 @@ from pyomo.contrib.pyros.util import (
     check_time_limit_reached,
     generate_all_decision_rule_var_data_objects,
     ObjectiveType,
-    pyrosTerminationCondition,
     TIC_TOC_SOLVE_TIME_ATTR,
     write_subproblem,
 )
@@ -675,81 +674,152 @@ def log_master_solve_results(master_model, config, results, desc="Optimized"):
     )
 
 
-def process_termination_condition_master_problem(config, results):
+_MASTER_BACKUP_TERMINATION_CONDITIONS = {
+    tc.feasible,
+    tc.maxTimeLimit,
+    tc.maxIterations,
+    tc.maxEvaluations,
+    tc.minStepLength,
+    tc.minFunctionValue,
+    tc.other,
+    tc.solverFailure,
+    tc.internalSolverError,
+    tc.error,
+    tc.unbounded,
+    tc.infeasibleOrUnbounded,
+    tc.invalidProblem,
+    tc.intermediateNonInteger,
+    tc.noSolution,
+    tc.unknown,
+}
+
+
+class _MasterTerminationProcessor:
     """
-    Process master problem solve termination condition.
+    Object for assessing the solution status of the master problem.
 
     Parameters
     ----------
-    config : ConfigDict
-        PyROS solver options.
-    results : SolverResults
-        Solver results.
-
-    Returns
-    -------
-    optimality_acceptable : bool
-        True if problem was solved to an acceptable optimality target,
+    termination_condition : pyomo.opt.TerminationCondition
+        Termination condition of the subordinate solver used
+        to solve the problem.
+    is_solved_globally : bool
+        True if the problem was solved with a subordinate solver
+        that the user considers a global optimizer, False otherwise.
+    time_out : bool
+        True if the PyROS solver time limit was reached,
         False otherwise.
-    infeasible : bool
-        True if problem was found to be infeasible, False otherwise.
-
-    Raises
-    ------
-    NotImplementedError
-        If a particular solver termination is not supported by
-        PyROS.
     """
-    locally_acceptable = [tc.optimal, tc.locallyOptimal, tc.globallyOptimal]
-    globally_acceptable = [tc.optimal, tc.globallyOptimal]
-    robust_infeasible = [tc.infeasible]
-    try_backups = [
-        tc.feasible,
-        tc.maxTimeLimit,
-        tc.maxIterations,
-        tc.maxEvaluations,
-        tc.minStepLength,
-        tc.minFunctionValue,
-        tc.other,
-        tc.solverFailure,
-        tc.internalSolverError,
-        tc.error,
-        tc.unbounded,
-        tc.infeasibleOrUnbounded,
-        tc.invalidProblem,
-        tc.intermediateNonInteger,
-        tc.noSolution,
-        tc.unknown,
-    ]
 
-    termination_condition = results.solver.termination_condition
-    optimality_acceptable = (
-        (termination_condition in globally_acceptable)
-        if config.solve_master_globally
-        else (termination_condition in locally_acceptable)
-    )
-    infeasible = termination_condition in robust_infeasible
-    try_backup_solver = termination_condition in try_backups
+    def __init__(self, termination_condition, is_solved_globally, time_out):
+        self.termination_condition = termination_condition
+        self.is_solved_globally = is_solved_globally
+        self.time_out = time_out
 
-    unsupported_termination = not (
-        optimality_acceptable or try_backup_solver or infeasible
-    )
-    if unsupported_termination:
-        solve_type = "global" if config.solve_master_globally else "local"
-        raise NotImplementedError(
-            f"Processing of termination condition {termination_condition} "
-            f"for attempt at {solve_type} solution of master problem "
-            "is currently not supported by PyROS. "
-            "Please report this issue to the PyROS developers."
+    @property
+    def is_globally_optimal(self):
+        """
+        bool : True if the master problem was solved to a global
+        optimality status by the global solver, False otherwise.
+        """
+        return self.is_solved_globally and self.termination_condition in {
+            tc.optimal,
+            tc.globallyOptimal,
+        }
+
+    @property
+    def is_locally_optimal(self):
+        """
+        bool : True if the master problem was solved to
+        a status that qualifies as locally optimal, False
+        otherwise.
+        """
+        return self.termination_condition in {
+            tc.globallyOptimal,
+            tc.optimal,
+            tc.locallyOptimal,
+        }
+
+    @property
+    def is_optimality_target_reached(self):
+        """
+        bool : True if the master problem was solved to an acceptable
+        optimality status, based on the termination status and
+        on whether or not a global solver was used.
+        """
+        return self.is_globally_optimal or (
+            not self.is_solved_globally and self.is_locally_optimal
         )
 
-    return optimality_acceptable, infeasible
+    @property
+    def is_globally_infeasible(self):
+        """
+        bool : True if the master problem was solved with a global
+        optimizer and an infeasible termination condition was returned.
+        """
+        return self.is_solved_globally and self.termination_condition == tc.infeasible
+
+    @property
+    def is_locally_infeasible(self):
+        """
+        bool : True if the master problem was solved with a local
+        optimizer and an infeasible termination condition was returned.
+        """
+        return (
+            not self.is_solved_globally and self.termination_condition == tc.infeasible
+        )
+
+    @property
+    def is_backup_required(self):
+        """
+        bool : True if a backup solver should be called on the problem,
+        False otherwise.
+        """
+        return not self.time_out and (
+            self.termination_condition in _MASTER_BACKUP_TERMINATION_CONDITIONS
+            or (
+                self.is_solved_globally
+                and self.termination_condition == tc.locallyOptimal
+            )
+        )
+
+    @property
+    def is_termination_unsupported(self):
+        """
+        bool : True if the termination condition reported by the
+        solver is currently not supported for processing by PyROS,
+        False otherwise.
+        """
+        return not (
+            self.is_optimality_target_reached
+            or self.is_globally_infeasible
+            or self.is_locally_infeasible
+            or self.is_backup_required
+        )
+
+    @property
+    def master_termination_condition(self):
+        """
+        MasterTerminationCondition : Master problem solution status
+        to which to attribute the subsolver outcome.
+        """
+        if self.time_out:
+            return MasterTerminationCondition.TIME_OUT
+        elif self.is_globally_optimal:
+            return MasterTerminationCondition.GLOBALLY_OPTIMAL
+        elif self.is_locally_optimal and self.is_optimality_target_reached:
+            return MasterTerminationCondition.LOCALLY_OPTIMAL
+        elif self.is_globally_infeasible:
+            return MasterTerminationCondition.GLOBALLY_INFEASIBLE
+        elif self.is_locally_infeasible:
+            return MasterTerminationCondition.LOCALLY_INFEASIBLE
+        else:
+            return MasterTerminationCondition.SUBSOLVER_ERROR
 
 
 def solver_call_master(master_data):
     """
-    Invoke subsolver(s) on PyROS master problem,
-    and update the MasterResults object accordingly.
+    Invoke subsolver(s) on PyROS master problem.
 
     Parameters
     ----------
@@ -758,14 +828,21 @@ def solver_call_master(master_data):
 
     Returns
     -------
-    master_soln : MasterResults
-        Master solution results object.
+    termination_condition : MasterTerminationCondition
+        Outcome of solving the problem.
+    backup_solver_used : bool
+        True if at least one backup solver was
+        called to solve the problem, False otherwise.
+
+    Raises
+    ------
+    NotImplementedError
+        If a call to a subsolver yields a results object
+        with a termination condition that is currently not
+        supported for processing.
     """
     config = master_data.config
     master_model = master_data.master_model
-    master_soln = MasterResults(
-        master_model=master_model, pyros_termination_condition=None
-    )
 
     if config.solve_master_globally:
         solvers = [config.global_solver] + config.backup_global_solvers
@@ -777,8 +854,9 @@ def solver_call_master(master_data):
 
     higher_order_decision_rule_efficiency(master_data)
 
+    solver_results_list = []
     for idx, opt in enumerate(solvers):
-        if idx > 0:
+        if backup_solver_used := (idx > 0):
             config.progress_logger.debug(
                 f"Invoking backup solver {opt!r} "
                 f"(solver {idx + 1} of {len(solvers)}) for "
@@ -791,93 +869,103 @@ def solver_call_master(master_data):
             timing_obj=master_data.timing,
             timer_name="main.master",
             err_msg=(
-                f"Optimizer {repr(opt)} ({idx + 1} of {len(solvers)}) "
+                f"Optimizer {opt!r} ({idx + 1} of {len(solvers)}) "
                 "encountered exception attempting to "
                 f"solve master problem in iteration {master_data.iteration}"
             ),
         )
-
-        master_soln.master_results_list.append(results)
-        optimality_acceptable, infeasible = (
-            process_termination_condition_master_problem(config=config, results=results)
+        solver_results_list.append(results)
+        termination_processor = _MasterTerminationProcessor(
+            termination_condition=results.solver.termination_condition,
+            is_solved_globally=config.solve_master_globally,
+            time_out=check_time_limit_reached(master_data.timing, config),
         )
-        time_out = check_time_limit_reached(master_data.timing, config)
-
-        if optimality_acceptable:
+        if termination_processor.is_optimality_target_reached:
             master_model.solutions.load_from(results)
             log_master_solve_results(master_model, config, results)
-        if time_out:
-            master_soln.pyros_termination_condition = pyrosTerminationCondition.time_out
-        if infeasible:
-            master_soln.pyros_termination_condition = (
-                pyrosTerminationCondition.robust_infeasible
+        if termination_processor.is_termination_unsupported:
+            raise NotImplementedError(
+                f"Processing of termination condition "
+                f"{results.solver.termination_condition!r} "
+                f"for attempt at {solve_mode} solution of master problem "
+                f"of iteration {master_data.iteration} "
+                "is currently not supported by PyROS. "
+                "Please report this issue to the PyROS developers."
+            )
+        if not termination_processor.is_backup_required:
+            break
+
+    if (
+        termination_processor.master_termination_condition
+        == MasterTerminationCondition.SUBSOLVER_ERROR
+    ):
+        # all solvers have failed to return an acceptable status.
+        # we will terminate PyROS with subsolver error status.
+
+        # log subproblem solve failure warning
+        deterministic_model_qual = (
+            " (i.e., the deterministic model)" if master_data.iteration == 0 else ""
+        )
+        deterministic_msg = (
+            (
+                " Please ensure that your deterministic model, "
+                "subject to the nominal uncertain parameter realization "
+                "you have provided, "
+                f"is solvable by at least one of the subordinate {solve_mode} "
+                "optimizers provided."
+            )
+            if master_data.iteration == 0
+            else ""
+        )
+        subsolver_termination_conditions = [
+            res.solver.termination_condition for res in solver_results_list
+        ]
+        config.progress_logger.warning(
+            f"Could not successfully solve master problem of iteration "
+            f"{master_data.iteration}{deterministic_model_qual} with any of the "
+            f"provided subordinate {solve_mode} optimizers. "
+            f"(Termination statuses: "
+            f"{[term_cond for term_cond in subsolver_termination_conditions]}.)"
+            f"{deterministic_msg}"
+        )
+
+        # at this point, export subproblem to file, if desired.
+        # NOTE: subproblem is written with variables set to their
+        #       initial values (not the final subsolver iterate)
+        if config.keepfiles and config.subproblem_file_directory is not None:
+            write_subproblem(
+                model=master_model,
+                fname=(
+                    f"{config.uncertainty_set.type}"
+                    f"_{master_data.original_model_name}"
+                    f"_master_{master_data.iteration}"
+                ),
+                config=config,
             )
 
-        final_result_established = optimality_acceptable or time_out or infeasible
-        if final_result_established:
-            return master_soln
-
-    # all solvers have failed to return an acceptable status.
-    # we will terminate PyROS with subsolver error status.
-
-    # log subproblem solve failure warning
-    deterministic_model_qual = (
-        " (i.e., the deterministic model)" if master_data.iteration == 0 else ""
-    )
-    deterministic_msg = (
-        (
-            " Please ensure that your deterministic model, "
-            "subject to the nominal uncertain parameter realization "
-            "you have provided, "
-            f"is solvable by at least one of the subordinate {solve_mode} "
-            "optimizers provided."
-        )
-        if master_data.iteration == 0
-        else ""
-    )
-    master_soln.pyros_termination_condition = pyrosTerminationCondition.subsolver_error
-    subsolver_termination_conditions = [
-        res.solver.termination_condition for res in master_soln.master_results_list
-    ]
-    config.progress_logger.warning(
-        f"Could not successfully solve master problem of iteration "
-        f"{master_data.iteration}{deterministic_model_qual} with any of the "
-        f"provided subordinate {solve_mode} optimizers. "
-        f"(Termination statuses: "
-        f"{[term_cond for term_cond in subsolver_termination_conditions]}.)"
-        f"{deterministic_msg}"
-    )
-
-    # at this point, export subproblem to file, if desired.
-    # NOTE: subproblem is written with variables set to their
-    #       initial values (not the final subsolver iterate)
-    if config.keepfiles and config.subproblem_file_directory is not None:
-        write_subproblem(
-            model=master_model,
-            fname=(
-                f"{config.uncertainty_set.type}"
-                f"_{master_data.original_model_name}"
-                f"_master_{master_data.iteration}"
-            ),
-            config=config,
-        )
-
-    return master_soln
+    return termination_processor.master_termination_condition, backup_solver_used
 
 
 def solve_master(master_data):
     """
     Solve the master problem.
 
+    Parameters
+    ----------
+    master_data : MasterProblemData
+        Container for the master problem.
+
     Returns
     -------
     master_soln : MasterResults
         Master problem solve results.
     """
-    feasibility_problem_results = None
+    feasibility_problem_success = None
     time_out_after_feasibility = False
     if master_data.iteration > 0:
-        feasibility_problem_results = solve_master_feasibility_problem(master_data)
+        feasibility_problem_success = check_optimal_termination(
+            solve_master_feasibility_problem(master_data)
+        )
         time_out_after_feasibility = check_time_limit_reached(
             master_data.timing, master_data.config
         )
@@ -885,13 +973,19 @@ def solve_master(master_data):
     if time_out_after_feasibility:
         master_soln = MasterResults(
             master_model=master_data.master_model,
-            feasibility_problem_results=feasibility_problem_results,
-            master_results_list=None,
-            pyros_termination_condition=pyrosTerminationCondition.time_out,
+            backup_solver_used=None,
+            feasibility_problem_success=feasibility_problem_success,
+            termination_condition=MasterTerminationCondition.TIME_OUT,
         )
     else:
-        master_soln = solver_call_master(master_data)
-        master_soln.feasibility_problem_results = feasibility_problem_results
+        master_term_cond, backup_solver_used = solver_call_master(master_data)
+        master_soln = MasterResults(
+            master_model=master_data.master_model,
+            backup_solver_used=backup_solver_used,
+            feasibility_problem_success=feasibility_problem_success,
+            # TODO: move DR polishing here and adjust DR polishing success?
+            termination_condition=master_term_cond,
+        )
 
     return master_soln
 
