@@ -1781,6 +1781,26 @@ q : Size=0, Index=None, Domain=Any, Default=None, Mutable=False
         ):
             m.indexed[1](3.2)
 
+    def test_contains(self):
+        m = ConcreteModel()
+        m.x = Param([1, (2,), 'a'], initialize={1: 10, (2,): 20})
+        self.assertIn(1, m.x)
+        self.assertIn((2,), m.x)
+        self.assertIn(2, m.x)
+        self.assertNotIn('a', m.x)
+        self.assertNotIn((3,), m.x)
+        self.assertIn(1, m.x._data)
+        self.assertIn(2, m.x._data)
+
+        m.y = Param([1, (2,), 'a'], initialize={1: 10, (2,): 20}, default=0)
+        self.assertIn(1, m.y)
+        self.assertIn((2,), m.y)
+        self.assertIn(2, m.y)
+        self.assertIn('a', m.y)
+        self.assertNotIn((3,), m.y)
+        self.assertIn(1, m.y._data)
+        self.assertIn(2, m.y._data)
+
 
 def createNonIndexedParamMethod(func, init_xy, new_xy, tol=1e-10):
     def testMethod(self):

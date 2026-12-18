@@ -420,6 +420,18 @@ class TestIndexedComponent(unittest.TestCase):
         ):
             m.x[3].index()
 
+    def test_contains(self):
+        m = ConcreteModel()
+        m.x = Var([1, (2,), 'a'])
+        self.assertIn(1, m.x)
+        self.assertIn((2,), m.x)
+        self.assertIn(2, m.x)
+        self.assertIn('a', m.x)
+        self.assertNotIn((3,), m.x)
+        self.assertIn(1, m.x._data)
+        self.assertIn(2, m.x._data)
+        self.assertIn('a', m.x._data)
+
 
 if __name__ == "__main__":
     unittest.main()
