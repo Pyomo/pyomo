@@ -48,7 +48,7 @@ def build_ginac_library(parallel=None, argv=None, env=None):
         if argv:
             downloader.parse_args(argv)
 
-        url = 'https://www.ginac.de/CLN/cln-1.3.7.tar.bz2'
+        url = 'https://www.ginac.de/CLN/cln-1.3.8.tar.bz2'
         cln_dir = os.path.join(tmpdir, 'cln')
         downloader.set_destination_filename(cln_dir)
         logger.info(
