@@ -211,6 +211,22 @@ Otherwise, the termination condition is set to
 :attr:`~pyomo.contrib.pyros.util.pyrosTerminationCondition.robust_feasible`.
 
 The
+:attr:`~pyomo.contrib.pyros.solve_data.ROSolveResults.decision_rule`
+attribute constitutes an interface to the final decision rule
+that was found by the solver.
+The decision-rule expressions can be reconstructed using the interface's
+:meth:`~pyomo.contrib.pyros.util.PolynomialDecisionRule.to_pyomo_expressions()`
+method.
+
+The
+:attr:`~pyomo.contrib.pyros.solve_data.ROSolveResults.worst_case_param_vals`
+attribute contains an uncertain parameter realization that induces the
+worst-case objective value at the solution found, subject to the final
+decision rule.
+Under a nominal objective focus, this realization is
+the nominal uncertain parameter realization.
+
+The
 :attr:`~pyomo.contrib.pyros.solve_data.ROSolveResults.final_objective_value`
 attribute of the results object depends on
 the value of the optional ``objective_focus`` argument to the

@@ -468,11 +468,13 @@ class PyROS(object):
                     pyrosTerminationCondition.robust_feasible,
                 }
                 if termination_acceptable:
-                    load_final_solution(
+                    final_decision_rule, worst_case_param_vals = load_final_solution(
                         model_data=model_data,
                         master_soln=pyros_soln.master_results,
                         original_user_var_partitioning=user_var_partitioning,
                     )
+                    return_soln.decision_rule = final_decision_rule
+                    return_soln.worst_case_param_vals = worst_case_param_vals
 
                 # get the most recent master objective, if available
                 return_soln.final_objective_value = None
