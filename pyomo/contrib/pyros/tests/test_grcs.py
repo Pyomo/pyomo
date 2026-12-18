@@ -493,7 +493,9 @@ class TestPyROSSolveDiscreteSet(unittest.TestCase):
         """
         m = build_leyffer()
 
-        discrete_set = DiscreteScenarioSet(scenarios=[[0.25], [1.125], [2]])
+        discrete_set = DiscreteScenarioSet(
+            scenarios=[[0.25], [1.125], [2], [2], [1.125]]
+        )
 
         global_solver = SolverFactory("baron")
         pyros_solver = SolverFactory("pyros")
@@ -519,6 +521,57 @@ class TestPyROSSolveDiscreteSet(unittest.TestCase):
                 "robust optimality"
             ),
         )
+
+    @unittest.skipUnless(baron_license_is_valid, "BARON is not available and licensed.")
+    def test_model_discrete_set_approx_scenario(self):
+        """
+        Test PyROS successfully solves two-stage model with
+        multiple scenarios.
+        """
+        m = ConcreteModel()
+        m.q1 = Param(initialize=1, mutable=True)
+        m.q2 = Param(initialize=1, mutable=True)
+        m.x = Var(bounds=(0, 1))
+        m.obj = Objective(expr=m.x + m.q1 + m.q2)
+        res = SolverFactory("pyros").solve(
+            model=m,
+            first_stage_variables=m.x,
+            second_stage_variables=[],
+            uncertain_params=[m.q1, m.q2],
+            uncertainty_set=DiscreteScenarioSet(
+                # nominal point matches scenarios
+                # approximately within tolerances
+                scenarios=[[3, 3], [1 + 1e-9, 1], [3, 3]]
+            ),
+            local_solver="baron",
+            global_solver="baron",
+            solve_master_globally=True,
+            objective_focus=ObjectiveType.worst_case,
+        )
+        self.assertEqual(
+            res.pyros_termination_condition, pyrosTerminationCondition.robust_optimal
+        )
+        self.assertEqual(res.iterations, 2)
+        self.assertAlmostEqual(res.final_objective_value, 6, places=6)
+        self.assertAlmostEqual(m.x.value, 0)
+
+        exc_str = "Nominal.*parameter realization.*not a point in the uncertainty set"
+        with self.assertRaisesRegex(ValueError, exc_str):
+            SolverFactory("pyros").solve(
+                model=m,
+                first_stage_variables=m.x,
+                second_stage_variables=[],
+                uncertain_params=[m.q1, m.q2],
+                uncertainty_set=DiscreteScenarioSet(
+                    # nominal point mismatches scenarios
+                    # beyond tolerance
+                    scenarios=[[3, 3], [1 + 1e-7, 1], [3, 3]]
+                ),
+                local_solver="baron",
+                global_solver="baron",
+                solve_master_globally=True,
+                objective_focus=ObjectiveType.worst_case,
+            )
 
 
 @unittest.skipUnless(ipopt_available, "IPOPT is not available.")
@@ -1558,7 +1611,9 @@ class RegressionTest(unittest.TestCase):
         m = build_leyffer_two_cons()
 
         # Define the uncertainty set
-        discrete_scenarios = DiscreteScenarioSet(scenarios=[[0.25], [2.0], [1.125]])
+        discrete_scenarios = DiscreteScenarioSet(
+            scenarios=[[0.25], [2.0], [1.125], [0.25]]
+        )
 
         # Instantiate the PyROS solver
         pyros_solver = SolverFactory("pyros")

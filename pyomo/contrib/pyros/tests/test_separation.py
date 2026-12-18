@@ -574,6 +574,7 @@ class TestInitializeSeparation(unittest.TestCase):
             objective_focus="worst_case",
             uncertainty_set=DiscreteScenarioSet(scenarios=[[0.5, 0], [1, 0.5]]),
         )
+        model_data.compute_and_set_uncertainty_scenarios()
 
         master_data = MasterProblemData(model_data)
         nom_scenario_blk = master_data.master_model.scenarios[0, 0]
