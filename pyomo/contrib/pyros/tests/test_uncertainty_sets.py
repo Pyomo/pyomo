@@ -81,6 +81,10 @@ else:
     baron_version = (0, 0, 0)
 
 
+_scip = SolverFactory('scip')
+scip_available = _scip.available(exception_flag=False)
+
+
 def bounded_and_nonempty_check(test, unc_set):
     """
     All uncertainty sets should pass these checks,
@@ -3471,28 +3475,27 @@ class TestEllipsoidalSet(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, ".*to match the set dimension.*"):
             eset.point_in_set([1, 2, 3, 4])
 
-    @unittest.skipUnless(baron_available, "BARON is not available.")
+    @unittest.skipUnless(scip_available, "SCIP is not available.")
     def test_compute_exact_parameter_bounds(self):
         """
         Test parameter bounds computations give expected results.
         """
-        baron = SolverFactory("baron")
+        solver = SolverFactory("scip")
         eset = EllipsoidalSet(
             center=[1, 1.5], shape_matrix=[[1, 0.5], [0.5, 1]], scale=0.25
         )
-        computed_bounds = eset._compute_exact_parameter_bounds(baron)
-        np.testing.assert_allclose(computed_bounds, [[0.5, 1.5], [1.0, 2.0]])
-        np.testing.assert_allclose(computed_bounds, eset.parameter_bounds)
+        computed_bounds = eset._compute_exact_parameter_bounds(solver)
+        # use custom tolerance(s) here to account for solver tolerances
+        np.testing.assert_allclose(computed_bounds, [[0.5, 1.5], [1.0, 2.0]], atol=1e-6)
+        np.testing.assert_allclose(computed_bounds, eset.parameter_bounds, atol=1e-6)
 
         eset2 = EllipsoidalSet(
             center=[1, 1.5], shape_matrix=[[1, 0.5], [0.5, 1]], scale=2.25
         )
-        computed_bounds_2 = eset2._compute_exact_parameter_bounds(baron)
-
-        # add absolute tolerance to account from
-        # matrix inversion and roundoff errors
-        np.testing.assert_allclose(computed_bounds_2, [[-0.5, 2.5], [0, 3]], atol=1e-8)
-        np.testing.assert_allclose(computed_bounds_2, eset2.parameter_bounds, atol=1e-8)
+        computed_bounds_2 = eset2._compute_exact_parameter_bounds(solver)
+        # use custom tolerance(s) here to account for solver tolerances
+        np.testing.assert_allclose(computed_bounds_2, [[-0.5, 2.5], [0, 3]], atol=1e-6)
+        np.testing.assert_allclose(computed_bounds_2, eset2.parameter_bounds, atol=1e-6)
 
     def test_add_bounds_on_uncertain_parameters(self):
         m = ConcreteModel()
