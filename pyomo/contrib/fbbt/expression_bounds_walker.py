@@ -18,19 +18,27 @@ from pyomo.contrib.fbbt.interval import (
     if_,
     add,
     acos,
+    acosh,
     asin,
+    asinh,
     atan,
+    atanh,
+    ceil,
     cos,
+    cosh,
     div,
     exp,
+    floor,
     interval_abs,
     log,
     log10,
     mul,
     power,
     sin,
+    sinh,
     sub,
     tan,
+    tanh,
 )
 from pyomo.core.base.expression import Expression
 from pyomo.core.expr.numeric_expr import (
@@ -208,6 +216,38 @@ def _handle_atan(visitor, node, arg):
     return atan(*arg, -pi / 2, pi / 2)
 
 
+def _handle_sinh(visitor, node, arg):
+    return sinh(*arg)
+
+
+def _handle_cosh(visitor, node, arg):
+    return cosh(*arg)
+
+
+def _handle_tanh(visitor, node, arg):
+    return tanh(*arg)
+
+
+def _handle_asinh(visitor, node, arg):
+    return asinh(*arg)
+
+
+def _handle_acosh(visitor, node, arg):
+    return acosh(*arg)
+
+
+def _handle_atanh(visitor, node, arg):
+    return atanh(*arg)
+
+
+def _handle_ceil(visitor, node, arg):
+    return ceil(*arg, visitor.feasibility_tol)
+
+
+def _handle_floor(visitor, node, arg):
+    return floor(*arg, visitor.feasibility_tol)
+
+
 def _handle_sqrt(visitor, node, arg):
     return power(*arg, 0.5, 0.5, feasibility_tol=visitor.feasibility_tol)
 
@@ -255,6 +295,14 @@ _unary_function_dispatcher = {
     'asin': _handle_asin,
     'acos': _handle_acos,
     'atan': _handle_atan,
+    'sinh': _handle_sinh,
+    'cosh': _handle_cosh,
+    'tanh': _handle_tanh,
+    'asinh': _handle_asinh,
+    'acosh': _handle_acosh,
+    'atanh': _handle_atanh,
+    'ceil': _handle_ceil,
+    'floor': _handle_floor,
     'sqrt': _handle_sqrt,
 }
 

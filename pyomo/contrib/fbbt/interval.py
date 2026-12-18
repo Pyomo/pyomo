@@ -919,3 +919,167 @@ def atan(xl, xu, yl, yu):
         ub = yu
 
     return lb, ub
+
+
+def sinh(xl, xu):
+    # sinh is monotonically increasing; math.sinh overflows for |x| >~ 710
+    try:
+        lb = math.sinh(xl)
+    except OverflowError:
+        lb = math.copysign(inf, xl)
+    try:
+        ub = math.sinh(xu)
+    except OverflowError:
+        ub = math.copysign(inf, xu)
+    return lb, ub
+
+
+def cosh(xl, xu):
+    # cosh is even and monotonically increasing on [0, inf), so we can
+    # compute the bounds from the bounds on abs(x)
+    xl, xu = interval_abs(xl, xu)
+    try:
+        lb = math.cosh(xl)
+    except OverflowError:
+        lb = inf
+    try:
+        ub = math.cosh(xu)
+    except OverflowError:
+        ub = inf
+    return lb, ub
+
+
+def tanh(xl, xu):
+    return math.tanh(xl), math.tanh(xu)
+
+
+def asinh(xl, xu):
+    return math.asinh(xl), math.asinh(xu)
+
+
+def acosh(xl, xu):
+    # acosh is only defined on [1, inf)
+    if xl > 1:
+        lb = math.acosh(xl)
+    else:
+        lb = 0
+    if xu > 1:
+        ub = math.acosh(xu)
+    else:
+        ub = 0
+    return lb, ub
+
+
+def atanh(xl, xu):
+    # atanh is only defined on (-1, 1)
+    if xl <= -1:
+        lb = -inf
+    elif xl >= 1:
+        lb = inf
+    else:
+        lb = math.atanh(xl)
+    if xu >= 1:
+        ub = inf
+    elif xu <= -1:
+        ub = -inf
+    else:
+        ub = math.atanh(xu)
+    return lb, ub
+
+
+def _inverse_cosh(zl, zu, orig_xl, orig_xu, feasibility_tol):
+    """z = cosh(x) => compute bounds on x
+
+    The set of x such that zl <= cosh(x) <= zu is the union of
+    [-acosh(zu), -acosh(zl)] and [acosh(zl), acosh(zu)]. We return the
+    hull of that union unless the original bounds on x exclude one of
+    the two intervals (see the even case in _inverse_power1). cosh is
+    flat at 0, so roundoff error in zl or zu is amplified by acosh; the
+    bounds are relaxed by feasibility_tol before inverting them.
+
+    """
+    if zu < 1 - feasibility_tol:
+        raise InfeasibleConstraintException(
+            f'cosh(x) is always greater than or equal to 1; zu: {zu}'
+        )
+    xl, xu = acosh(zl - feasibility_tol, zu + feasibility_tol)
+    if orig_xl <= -xl + feasibility_tol:
+        _xl = -xu
+    else:
+        _xl = xl
+    if orig_xu < xl - feasibility_tol:
+        _xu = -xl
+    else:
+        _xu = xu
+    return _xl, _xu
+
+
+def floor(xl, xu, feasibility_tol):
+    # floor is monotonically non-decreasing. feasibility_tol is used for
+    # the upper bound so that roundoff error in xu (e.g., 2.9999999999999996
+    # instead of 3) does not remove an integer from the range of floor(x).
+    # math.floor raises an OverflowError for infinite arguments.
+    if -inf < xl < inf:
+        xl = math.floor(xl)
+    if -inf < xu < inf:
+        xu = math.floor(xu + feasibility_tol)
+    return xl, xu
+
+
+def ceil(xl, xu, feasibility_tol):
+    # ceil is monotonically non-decreasing. feasibility_tol is used for
+    # the lower bound so that roundoff error in xl (e.g., 3.0000000000000004
+    # instead of 3) does not remove an integer from the range of ceil(x).
+    # math.ceil raises an OverflowError for infinite arguments.
+    if -inf < xl < inf:
+        xl = math.ceil(xl - feasibility_tol)
+    if -inf < xu < inf:
+        xu = math.ceil(xu)
+    return xl, xu
+
+
+def _integers_in(zl, zu, feasibility_tol, fcn_name):
+    """Return the smallest and largest integers in [zl, zu]
+
+    feasibility_tol is used when rounding zl and zu so that roundoff
+    error does not remove an integer from the range. Raises an
+    InfeasibleConstraintException if there is no integer in [zl, zu].
+
+    """
+    xl, xu = zl, zu
+    if -inf < xl < inf:
+        xl = math.ceil(zl - feasibility_tol)
+    if -inf < xu < inf:
+        xu = math.floor(zu + feasibility_tol)
+    if xl > xu:
+        raise InfeasibleConstraintException(
+            f'{fcn_name}(x) is an integer, but there is no integer between '
+            f'{zl} and {zu}'
+        )
+    return xl, xu
+
+
+def _inverse_floor(zl, zu, feasibility_tol):
+    """z = floor(x) => compute bounds on x
+
+    floor(x) is an integer, so zl <= floor(x) <= zu implies
+    ceil(zl) <= floor(x) <= floor(zu), which in turn implies
+    ceil(zl) <= x < floor(zu) + 1. We return the closure of that
+    interval.
+
+    """
+    xl, xu = _integers_in(zl, zu, feasibility_tol, 'floor')
+    return xl, xu + 1
+
+
+def _inverse_ceil(zl, zu, feasibility_tol):
+    """z = ceil(x) => compute bounds on x
+
+    ceil(x) is an integer, so zl <= ceil(x) <= zu implies
+    ceil(zl) <= ceil(x) <= floor(zu), which in turn implies
+    ceil(zl) - 1 < x <= floor(zu). We return the closure of that
+    interval.
+
+    """
+    xl, xu = _integers_in(zl, zu, feasibility_tol, 'ceil')
+    return xl - 1, xu
