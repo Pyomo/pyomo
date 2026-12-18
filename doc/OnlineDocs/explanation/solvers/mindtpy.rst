@@ -22,9 +22,8 @@ implementation has been developed by `David Bernal
 <https://github.com/bernalde>`_ and `Zedong Peng
 <https://github.com/ZedongPeng>`_ as part of research efforts at the
 `Bernal Research Group <https://bernalde.github.io/>`_ (Purdue
-University) and the `Grossmann Research Group
-<https://www.cheme.engineering.cmu.edu/directory/bios/grossmann-ignacio.html>`_
-(Carnegie Mellon University).
+University) and the Grossmann Research Group (Carnegie Mellon
+University).
 
 .. _Duran & Grossmann, 1986: https://dx.doi.org/10.1007/BF02592064
 .. _Westerlund & Petterson, 1995: http://dx.doi.org/10.1016/0098-1354(95)87027-X
