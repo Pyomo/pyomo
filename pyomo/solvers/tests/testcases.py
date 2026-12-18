@@ -131,7 +131,7 @@ MissingSuffixFailures['gurobi', 'nl', 'QP_simple'] = (
 #
 
 ExpectedFailures['gams', 'gms', 'MILP_unbounded'] = (
-    lambda v: v <= _trunk_version,
+    lambda v: v < (55, 1, 0),
     "GAMS requires finite bounds for integer variables. 1.0E100 is as extreme"
     "as GAMS will define, and should be enough to appear unbounded. If the"
     "solver cannot handle this bound, explicitly set a smaller bound on"
@@ -139,7 +139,7 @@ ExpectedFailures['gams', 'gms', 'MILP_unbounded'] = (
 )
 
 ExpectedFailures['gams', 'python', 'MILP_unbounded'] = (
-    lambda v: v <= _trunk_version,
+    lambda v: v <= (55, 1, 0),
     "GAMS requires finite bounds for integer variables. 1.0E100 is as extreme"
     "as GAMS will define, and should be enough to appear unbounded. If the"
     "solver cannot handle this bound, explicitly set a smaller bound on"
