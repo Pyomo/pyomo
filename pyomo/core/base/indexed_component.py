@@ -413,7 +413,19 @@ class IndexedComponent(Component):
 
     def __contains__(self, idx):
         """Return true if the index is in the dictionary"""
-        return idx in self._data
+        # Note: we do NOT provide special processing for unhashable
+        # objects (i.e., slices) here (a slice can't be an index of a
+        # Component) and just allow the exception to propagate.
+        if idx in self._data:
+            return True
+        # second chance: try checking the validated index (this ensures
+        # __contains__ and __getitem__ behave the same).  Note that we
+        # want to catch ans suppress the KeyError that _validate_index
+        # can raise.
+        try:
+            return self._validate_index(idx) in self._data
+        except KeyError:
+            return False
 
     # The default implementation is for keys() and __iter__ to be
     # synonyms.  The logic is implemented in keys() so that

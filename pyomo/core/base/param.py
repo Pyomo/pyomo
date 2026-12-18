@@ -424,7 +424,7 @@ class Param(IndexedComponent, IndexedComponent_NDArrayMixin):
         is specified, then all members of the component index are valid.
         """
         if self._default is None:
-            return idx in self._data
+            return super().__contains__(idx)
         return idx in self._index_set
 
     # We do not need to override keys(), as the __len__ override will
