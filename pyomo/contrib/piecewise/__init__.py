@@ -10,7 +10,10 @@
 from pyomo.contrib.piecewise.piecewise_linear_expression import (
     PiecewiseLinearExpression,
 )
-from pyomo.contrib.piecewise.piecewise_linear_function import PiecewiseLinearFunction
+from pyomo.contrib.piecewise.piecewise_linear_function import (
+    PiecewiseLinearFunction,
+    FunctionType,
+)
 
 ## register transformations
 from pyomo.contrib.piecewise.transform.inner_representation_gdp import (
@@ -34,6 +37,9 @@ from pyomo.contrib.piecewise.transform.convex_combination import (
 from pyomo.contrib.piecewise.transform.nonlinear_to_pwl import (
     DomainPartitioningMethod,
     NonlinearToPWL,
+)
+from pyomo.contrib.piecewise.transform.factorable import (
+    UnivariateNonlinearDecompositionTransformation,
 )
 from pyomo.contrib.piecewise.transform.nested_inner_repn import (
     NestedInnerRepresentationGDPTransformation,

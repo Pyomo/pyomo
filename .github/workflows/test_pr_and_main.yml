@@ -31,28 +31,28 @@ env:
   PYTHON_CORE_PKGS: wheel
   PYPI_ONLY: z3-solver linear-tree
   PYPY_EXCLUDE: scipy numdifftools seaborn statsmodels linear-tree
-  CACHE_VER: v260304.0
+  CACHE_VER: v261201.0
   NEOS_EMAIL: tests@pyomo.org
   SRC_REF: ${{ github.head_ref || github.ref }}
   PYOMO_WORKFLOW: |
-    ${{ ( contains(github.event.pull_request.title, '[WIP]') ||
-          github.event.pull_request.draft ) && 'draft_pr'
-        || github.event.pull_request.number && 'pr' || 'main' }}
+    ${{ contains(github.event.pull_request.title, '[WIP]') && 'wip'
+        || github.event.pull_request.draft && 'draft_pr'
+        || github.event.pull_request.number && 'pr'
+        || 'main' }}
 
 jobs:
   lint:
     name: lint/style-and-typos
-    if: |
-      ${{ ! ( contains(github.event.pull_request.title, '[WIP]') ||
-            github.event.pull_request.draft ) }}
+    # Note: 'env' is not available in GHA jobs.<job_id>.if context.
+    if: ${{ ! contains(github.event.pull_request.title, '[WIP]') }}
     runs-on: ubuntu-latest
     steps:
     - name: Checkout Pyomo source
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7
     - name: Set up Python
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@v7
       with:
-        python-version: 3.11
+        python-version: 3.12
     - name: Black Formatting Check
       run: |
         # Note v24.4.1 fails due to a bug in the parser. Project-level
@@ -60,7 +60,7 @@ jobs:
         pip install 'black!=24.4.1'
         black . --check --diff
     - name: Spell Check
-      uses: crate-ci/typos@master
+      uses: crate-ci/typos@main
       with:
         config: ./.github/workflows/typos.toml
     - name: Set DNS server
@@ -73,7 +73,7 @@ jobs:
         sudo resolvectl query github.com
         sudo resolvectl status
     - name: URL Checker
-      if: env.PYOMO_WORKFLOW == 'branch'
+      if: ${{ env.PYOMO_WORKFLOW == 'branch' }}
       uses: urlstechie/urlchecker-action@0.0.34
       with:
         # A comma-separated list of file types to cover in the URL checks
@@ -89,7 +89,8 @@ jobs:
         # Exclude:
         #  - Jenkins because it's behind a firewall
         #  - RTD because a magically-generated string triggers failures
-        exclude_urls: https://pyomo-jenkins.sandia.gov/,https://pyomo.readthedocs.io/en/%s/errors.html
+        #  - scipopt.org as they perform "validation" on the webclient (which fails)
+        exclude_urls: https://pyomo-jenkins.sandia.gov/,https://pyomo.readthedocs.io/en/%s/errors.html,https://www.scipopt.org
         # Exclude:
         #  - All gnu.org links because they consistently fail the checker
         #  - All lpsolve.sourceforge.net links because SF appears to reject from GHA
@@ -106,7 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python: [ '3.10', 3.11, 3.12, 3.13, 3.14 ]
+        python: [ 3.11, 3.12, 3.13, 3.14, 3.15 ]
         other: [""]
         category: [""]
 
@@ -129,22 +130,23 @@ jobs:
 
         # Note: verify that pymumps is available when changing conda python version
         - os: ubuntu-latest
-          python: 3.12
+          python: 3.13
           other: /conda
           TARGET: linux
           PYENV: conda
           PACKAGES: pytest-qt
 
         - os: ubuntu-latest
-          python: 3.11
+          python: 3.12
           other: /mpi
           mpi: 3
           TARGET: linux
-          PYENV: conda
-          PACKAGES: openmpi==*[build=h*] mpi4py
+          PYENV: pip
+          OS_PACKAGES: openmpi-bin libopenmpi-dev
+          PACKAGES: mpi4py
 
         - os: ubuntu-latest
-          python: 3.12
+          python: 3.13
           other: /cython
           setup_options: --with-cython
           TARGET: linux
@@ -152,47 +154,46 @@ jobs:
           PACKAGES: cython
 
         - os: windows-latest
-          python: '3.10'
+          python: 3.14
           other: /pip
           TARGET: win
           PYENV: pip
 
         - os: ubuntu-latest
           python: 3.11
+          other: /slim
+          slim: 2
+          TARGET: linux
+          PYENV: pip
+
+        - os: ubuntu-latest
+          python: 3.14
+          other: /nosolvers
+          slim: 1
+          TARGET: linux
+          PYENV: pip
+
+        - os: ubuntu-latest
+          python: 3.13
           other: /singletest
           category: "-m 'neos or importtest'"
           TARGET: linux
           PYENV: pip
 
         - os: ubuntu-latest
-          python: '3.10'
-          other: /slim
-          slim: 1
-          TARGET: linux
-          PYENV: pip
-
-        - os: ubuntu-latest
-          python: 3.12
-          other: /numpy2
-          slim: 1
-          TARGET: linux
-          PYENV: pip
-          PACKAGES: "gurobipy dill numpy>2.0 scipy networkx"
-
-        - os: ubuntu-latest
-          python: '3.10'
+          python: 3.11
           other: /pyutilib
           TARGET: linux
           PYENV: pip
           PACKAGES: pyutilib
 
         - os: ubuntu-latest
-          python: 'pypy-3.11-v7.3.20'  #FIXME: Temporary version pin to avoid PyPy 7.3.21
+          python: 'pypy-3.11'
           TARGET: linux
           PYENV: pip
 
         - os: ubuntu-latest
-          python: 3.13
+          python: 3.14
           other: /rtd
           category: notests
           build_docs: 1
@@ -202,7 +203,7 @@ jobs:
 
     steps:
     - name: Checkout Pyomo source
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7
 
     - name: Configure job parameters
       run: |
@@ -214,16 +215,20 @@ jobs:
             echo "GHA_JOBGROUP=other" >> $GITHUB_ENV
         fi
         EXTRAS=tests
-        if test -z "${{matrix.slim}}"; then
+        if test -z "${{matrix.slim}}" -o "${{matrix.slim}}" = 1; then
             EXTRAS="$EXTRAS,docs,optional"
         fi
         echo "EXTRAS=$EXTRAS" >> $GITHUB_ENV
+        echo "EXCLUDE=${{matrix.EXCLUDE}}" \
+            | tr '\n' ' ' | sed 's/ \+/ /g' >> $GITHUB_ENV
+        echo "" >> $GITHUB_ENV
         PYTHON_PACKAGES="${{matrix.PACKAGES}}"
         echo "PYTHON_PACKAGES=$PYTHON_PACKAGES" \
             | tr '\n' ' ' | sed 's/ \+/ /g' >> $GITHUB_ENV
+        echo "" >> $GITHUB_ENV
 
     #- name: Pip package cache
-    #  uses: actions/cache@v5
+    #  uses: actions/cache@v6
     #  if: matrix.PYENV == 'pip'
     #  id: pip-cache
     #  with:
@@ -231,7 +236,7 @@ jobs:
     #    key: pip-${{env.CACHE_VER}}.0-${{runner.os}}-${{matrix.python}}
 
     #- name: OS package cache
-    #  uses: actions/cache@v5
+    #  uses: actions/cache@v6
     #  if: matrix.TARGET != 'osx'
     #  id: os-cache
     #  with:
@@ -239,7 +244,7 @@ jobs:
     #    key: pkg-${{env.CACHE_VER}}.0-${{runner.os}}
 
     - name: TPL package download cache
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       if: ${{ ! matrix.slim }}
       id: download-cache
       with:
@@ -277,6 +282,9 @@ jobs:
         for pkg in bash pkg-config unixodbc freetds glpk ginac; do
             brew list $pkg 2>/dev/null || brew install $pkg
         done
+        if test -n "${{matrix.OS_PACKAGES}}"; then
+            brew install ${{matrix.OS_PACKAGES}}
+        fi
 
     - name: Update Linux
       if: matrix.TARGET == 'linux'
@@ -285,10 +293,11 @@ jobs:
         # Notes:
         #  - install glpk
         #  - ipopt needs: libopenblas-dev gfortran liblapack-dev
-        sudo apt-get update ca-certificates
+        #  - building pillow (for pypy) needs: libjpeg-dev
+        sudo apt-get update
         sudo apt-get -o Dir::Cache=${GITHUB_WORKSPACE}/cache/os \
             install libopenblas-dev gfortran liblapack-dev glpk-utils \
-            libginac-dev
+            libginac-dev libjpeg-dev ${{matrix.OS_PACKAGES}} ca-certificates
         sudo chmod -R 777 ${GITHUB_WORKSPACE}/cache/os
 
     - name: Update Windows
@@ -296,28 +305,32 @@ jobs:
       run: |
         echo "SETUPTOOLS_USE_DISTUTILS=local" >> $GITHUB_ENV
         choco install pkgconfiglite
+        if test -n "${{matrix.OS_PACKAGES}}"; then
+            choco install ${{matrix.OS_PACKAGES}}
+        fi
 
     - name: Set up Python ${{ matrix.python }}
       if: matrix.PYENV == 'pip'
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@v7
       with:
         python-version: ${{ matrix.python }}
+        allow-prereleases: true
 
     - name: Set up Miniconda Python ${{ matrix.python }}
       if: matrix.PYENV == 'conda'
-      uses: conda-incubator/setup-miniconda@v3
+      uses: conda-incubator/setup-miniconda@v4
       with:
         conda-remove-defaults: true
         auto-update-conda: false
         python-version: ${{ matrix.python }}
-        channels: conda-forge, gurobi, ibmdecisionoptimization, fico-xpress
+        channels: conda-forge, gurobi, fico-xpress
         use-mamba: true
 
     # This is necessary for qt (UI) tests; the package utilized here does not
     # have support for OSX.
     - name: Set up UI testing infrastructure
       if: ${{ matrix.TARGET != 'osx' }}
-      uses: pyvista/setup-headless-display-action@v3
+      uses: pyvista/setup-headless-display-action@v5
       with:
         qt: true
         pyvista: false
@@ -365,14 +378,7 @@ jobs:
         python -m pip install --cache-dir cache/pip pymysql || \
             python -m pip install --cache-dir cache/pip pymysql
         if test -z "${{matrix.slim}}"; then
-            # Disallow cplex 22.1.2.1 because it errors fatally when
-            #  computing IIS on python 3.13 and 3.14
-            if [[ ${{matrix.python}} =~ 3.1[34] ]]; then
-                CPLEX='cplex!=22.1.2.1'
-            else
-                CPLEX='cplex'
-            fi
-            python -m pip install --cache-dir cache/pip "$CPLEX" docplex \
+            python -m pip install --cache-dir cache/pip cplex docplex \
                 || echo "WARNING: CPLEX Community Edition is not available"
             python -m pip install --cache-dir cache/pip gurobipy \
                 || echo "WARNING: Gurobi is not available"
@@ -380,6 +386,12 @@ jobs:
                 || echo "WARNING: Xpress Community Edition is not available"
             python -m pip install --cache-dir cache/pip maingopy \
                 || echo "WARNING: MAiNGO is not available"
+            if [[ ${{matrix.python}} == pypy* ]]; then
+                echo "skipping SCIP for pypy"
+            else
+                python -m pip install --cache-dir cache/pip pyscipopt \
+                    || echo "WARNING: SCIP is not available"
+            fi
             if [[ ${{matrix.python}} == pypy* ]]; then
                 echo "skipping wntr for pypy"
             else
@@ -409,6 +421,8 @@ jobs:
         python --version
         # We need setuptools so we can run Pyomo's setup.py
         conda install setuptools
+        # Make sure pip is installed for dependencies not available through conda
+        conda install pip
         # Note: some pypi packages are not available through conda
         PYOMO_DEPENDENCIES=`python setup.py dependencies \
             --extras "$EXTRAS" | tail -1`
@@ -419,6 +433,15 @@ jobs:
         # HACK: Remove problem packages on conda+Linux
         if test "${{matrix.TARGET}}" == linux; then
             EXCLUDE="casadi numdifftools $EXCLUDE"
+        fi
+        # HACK: Some packages have not been released for 3.15
+        # (but don't accidentally add casadi back for linux)
+        if test "${{matrix.python}}" == 3.15; then
+            if test `echo "$EXCLUDE" | grep casadi | wc -l` -eq 0; then
+                OPTIONAL="casadi $OPTIONAL"
+            fi
+            OPTIONAL="qtconsole $OPTIONAL"
+            EXCLUDE="casadi qtconsole $EXCLUDE"
         fi
         EXCLUDE=`echo "$EXCLUDE" | xargs`
         if test -n "$EXCLUDE"; then
@@ -446,15 +469,6 @@ jobs:
             TIMEOUT_MSG="TIMEOUT: killing conda install process"
             PYVER=$(echo "py${{matrix.python}}" | sed 's/\.//g')
             echo "Installing for $PYVER"
-            #
-            # Disallow cplex 22.1.2 and 22.1.2.1, as they error fatally when
-            #   computing IIS on Python 3.13 and 3.14
-            # Disallow cplex 12.9 (caused segfaults in tests)
-            if [[ ${{matrix.python}} =~ 3.1[34] ]]; then
-                CPLEX='cplex>=12.10,<22.1.2|>22.1.2.1'
-            else
-                CPLEX='cplex>=12.10'
-            fi
             # xpress.init() (xpress 9.5.1 from conda) hangs indefinitely
             # on GHA/Windows under Python 3.10 and 3.11.  Exclude that
             # release on that platform.
@@ -467,7 +481,7 @@ jobs:
             else
                 XPRESS='xpress'
             fi
-            for PKG in "$CPLEX" docplex gurobi "$XPRESS" cyipopt pymumps scip; do
+            for PKG in gurobi "$XPRESS" cyipopt pymumps scip pyscipopt $OPTIONAL; do
                 echo ""
                 echo "*** Install $PKG ***"
                 echo ""
@@ -516,12 +530,24 @@ jobs:
                     echo "WARNING: $PKG is not available"
                 fi
             done
+            # As of June 2026, cplex/docplex want their users to move towards
+            # pypi and away from conda. Particularly:
+            # The CPLEX and CP Optimizer Python interfaces are no longer
+            # delivered inside CPLEX Optimization Studio, but can be
+            # installed directly from PyPI.
+            OPTIONAL_PYPI_DEPENDENCIES="$OPTIONAL_PYPI_DEPENDENCIES cplex docplex"
         fi
         # Re-try Pyomo (optional) dependencies with pip
         echo ""
         echo "Installing packages only available on PyPI"
         if test -n "$PYPI_DEPENDENCIES"; then
             python -m pip install --cache-dir cache/pip $PYPI_DEPENDENCIES
+        fi
+        if test -n "$OPTIONAL_PYPI_DEPENDENCIES"; then
+            for DEPENDENCY in $OPTIONAL_PYPI_DEPENDENCIES; do
+                python -m pip install --cache-dir cache/pip $DEPENDENCY || \
+                    echo "WARNING: installing $DEPENDENCY failed"
+            done
         fi
         # remember this python interpreter
         python -c 'import sys; print("PYTHON_EXE=%s" \
@@ -619,7 +645,7 @@ jobs:
             Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         $INSTALLER = "${env:DOWNLOAD_DIR}/gams_install.exe"
         # Demo licenses are included for 5mo from the newest release
-        $URL = "https://d37drm4t2jghv5.cloudfront.net/distributions/52.5.0"
+        $URL = "https://d37drm4t2jghv5.cloudfront.net/distributions/latest"
         if ( "${{matrix.TARGET}}" -eq "win" ) {
             $URL = "$URL/windows/windows_x64_64.exe"
         } elseif ( "${{matrix.TARGET}}" -eq "osx" ) {
@@ -733,9 +759,9 @@ jobs:
             cd gjh_asl_json-master/Thirdparty
             # Patch get.ASL to use curl
             URL="http://www.ampl.com/netlib/ampl/solvers.tgz"
-            sed -i "s|wget |curl -o solvers.tgz |" get.ASL
-            cat get.ASL
-            ./get.ASL
+            sed "s|wget |curl -o solvers.tgz |" get.ASL > get.ASL.patched
+            cat get.ASL.patched
+            bash ./get.ASL.patched
             cd ..
             make
             mv bin "$INSTALL_DIR/bin"
@@ -845,7 +871,9 @@ jobs:
       run: |
         sudo apt-get -y install graphviz latexmk texlive texlive-latex-extra \
             texlive-pictures
+        echo "Build HTML docs..."
         make -C doc/OnlineDocs html
+        echo "Build PDF docs..."
         make -C doc/OnlineDocs latexpdf
         # Run the doc tests (some check the html output for correctness)
         $PYTHON_EXE -m pytest -v -W ignore::Warning \
@@ -876,18 +904,18 @@ jobs:
 
 
   bare-python-env:
-    name: linux/3.10/bare-env
+    name: linux/3.11/bare-env
     needs: lint  # the linter job is a prerequisite for PRs
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
     - name: Checkout Pyomo source
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7
 
-    - name: Set up Python 3.10
-      uses: actions/setup-python@v6
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v7
       with:
-        python-version: '3.10'
+        python-version: 3.11
 
     - name: Install Pyomo
       run: |
@@ -919,8 +947,8 @@ jobs:
   cover:
     name: process-coverage-${{ matrix.TARGET }}
     needs: build
-    # run even if a build job fails, but not if canceled (except for branches)
-    if: success() || failure()
+    # run even if a build job fails, but not if canceled
+    if: ${{ success() || failure() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -938,11 +966,11 @@ jobs:
 
     steps:
     - name: Checkout Pyomo source
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7
       # We need the source for .codecov.yml and running "coverage xml"
 
     #- name: Pip package cache
-    #  uses: actions/cache@v5
+    #  uses: actions/cache@v6
     #  id: pip-cache
     #  with:
     #    path: cache/pip
@@ -953,10 +981,10 @@ jobs:
       with:
         path: artifacts
 
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v6
+    - name: Set up Python 3.13
+      uses: actions/setup-python@v7
       with:
-        python-version: 3.12
+        python-version: 3.13
 
     - name: Install Python Packages (pip)
       shell: bash # DO NOT REMOVE: see note above
@@ -1029,8 +1057,10 @@ jobs:
         fi
 
     - name: Upload codecov reports
-      if: github.repository_owner == 'Pyomo' || github.ref != 'refs/heads/main'
-      uses: codecov/codecov-action@v6
+      if: |
+        env.PYOMO_WORKFLOW != 'branch' &&
+        (github.repository_owner == 'Pyomo' || github.ref != 'refs/heads/main')
+      uses: codecov/codecov-action@v7
       with:
         files: coverage.xml
         token: ${{ secrets.PYOMO_CODECOV_TOKEN }}
@@ -1040,9 +1070,10 @@ jobs:
 
     - name: Upload other coverage reports
       if: |
+        env.PYOMO_WORKFLOW != 'branch' &&
         hashFiles('coverage-other.xml') != '' &&
         (github.repository_owner == 'Pyomo' || github.ref != 'refs/heads/main')
-      uses: codecov/codecov-action@v6
+      uses: codecov/codecov-action@v7
       with:
         files: coverage-other.xml
         token: ${{ secrets.PYOMO_CODECOV_TOKEN }}

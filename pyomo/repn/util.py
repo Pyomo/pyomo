@@ -87,11 +87,38 @@ _FileDeterminism_deprecation = {
 
 
 class FileDeterminism(enums.IntEnum):
+    #: No effort is applied to ensure deterministic output.
+    #:
+    #: Components are iterated over using their internal default
+    #: sequence.  This allows for fast iteration, but does *NOT*
+    #: guarantee deterministic output.
     NONE = 0
+
+    # The following entries are deprecated and no longer documented:
+    #
     # DEPRECATED_KEYS = 1
     # DEPRECATED_KEYS_AND_NAMES = 2
+
+    #: Iterate over components using the underlying "ordered" iterators.
+    #:
+    #: Components are visited using declaration order.  Within
+    #: components, indices are iterated over using the "ordered"
+    #: iterator.  Assuming the model is generated using deterministic
+    #: input, then the resulting output *should* be deterministic.
     ORDERED = 10
+
+    #: Sort keys of indexed components.
+    #:
+    #: Components are visited using declaration order.  Within
+    #: components, indices are iterated over using the "sorted"
+    #: iterator.
     SORT_INDICES = 20
+
+    #: Sort components by name *and* sort keys of indexed components.
+    #:
+    #: Components are visited in alphabetical order.  Within
+    #: components, indices are iterated over using the "sorted"
+    #: iterator.
     SORT_SYMBOLS = 30
 
     # We will define __str__ and __format__ so that behavior in python
@@ -129,10 +156,10 @@ def val2str(val):
     raised by :py:meth:`InvalidNumber.__str__`.
 
     """
-    if hasattr(val, '_str'):
-        return val._str()
     if hasattr(val, 'to_string'):
         return val.to_string()
+    if hasattr(val, '_str'):
+        return val._str()
     return repr(val)
 
 
@@ -589,7 +616,7 @@ def complex_number_error(value, visitor, expr, node=""):
 
 
 def categorize_valid_components(
-    model, active=True, sort=None, valid=set(), targets=set()
+    model, active=True, sort=None, valid=None, targets=None
 ):
     """Walk model and check for valid component types
 
@@ -633,6 +660,11 @@ def categorize_valid_components(
         list of component data objects found on the model.
 
     """
+    if valid is None:
+        valid = set()
+    if targets is None:
+        targets = set()
+
     assert active in (True, None)
     # Note: we assume every target component is valid but that we expect
     # there to be far mode valid components than target components.
@@ -814,6 +846,7 @@ class OrderedVarRecorder:
         self.var_map = var_map
         self.var_order = var_order
         self.sorter = sorter
+        assert len(var_map) == len(var_order)
 
     def add(self, var):
         # We always add all indices to the var_map at once so that
@@ -840,6 +873,7 @@ class TemplateVarRecorder:
     def __init__(self, var_map, sorter):
         self.var_map = var_map
         self._var_order = None
+        self._var_list = None
         self.sorter = sorter
         self.env = {None: 0}
         self.symbolmap = EXPR.SymbolMap(NumericLabeler('x'))
@@ -848,7 +882,7 @@ class TemplateVarRecorder:
             # that ordering.  This means we need to both initialize the
             # env dict with all the Vars referenced, PLUS fill in any
             # additional vars that we would have indexed/recorded in
-            # add()
+            # add().
             next_i = len(var_map)
             for i, v in enumerate(list(var_map.values())):
                 var_comp = v.parent_component()
@@ -856,7 +890,11 @@ class TemplateVarRecorder:
                 ve = self.env.get(name, None)
                 if ve is None:
                     ve = self.env[name] = {}
-                    for idx, vdata in var_comp.items():
+                    # Fill-in all var data in this component.  Note that
+                    # we are careful to only add / assign column ids to
+                    # var data that we will not later encounter in the
+                    # var_map.
+                    for idx, vdata in var_comp.items(self.sorter):
                         vid = id(vdata)
                         if vid not in var_map:
                             var_map[vid] = v
@@ -870,11 +908,22 @@ class TemplateVarRecorder:
             self._var_order = {vid: i for i, vid in enumerate(self.var_map)}
         return self._var_order
 
+    @property
+    def var_list(self):
+        if self._var_list is None or len(self._var_list) != len(self.var_map):
+            self._var_list = list(self.var_map.values())
+        return self._var_list
+
     def add(self, var):
         # Note: the following is mostly a copy of
         # LinearBeforeChildDispatcher.record_var, but with extra
         # handling to update the env in the same loop
-        var_comp = var.parent_component()
+        try:
+            var_comp = var.parent_component()
+        except AttributeError:
+            # kernel variable objects do not have parent_component(); treat
+            # the variable itself as a scalar component.
+            var_comp = var
         # Double-check that the component has not already been processed
         # (through an individual var data)
         name = self.symbolmap.getSymbol(var_comp)
@@ -891,9 +940,8 @@ class TemplateVarRecorder:
         try:
             _iter = var_comp.items(self.sorter)
         except AttributeError:
-            # Note that this only works for the AML, as kernel does not
-            # provide a parent_component()
-            _iter = (None, var)
+            # kernel variables have no items(); treat as a scalar with index None
+            _iter = ((None, var),)
         if self._var_order is None:
             for i, (idx, v) in enumerate(_iter, start=len(vm)):
                 vm[id(v)] = v

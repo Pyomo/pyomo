@@ -9,9 +9,9 @@
 
 import logging
 import io
-from typing import List, Optional
 
 from pyomo.common.collections import ComponentMap
+from pyomo.common.config import ConfigValue
 from pyomo.common.dependencies import attempt_import
 from pyomo.common.errors import ApplicationError
 from pyomo.common.flags import NOTSET
@@ -152,8 +152,6 @@ class _MutableObjective:
 
     def _build_and_pass_hessian(self):
         """Build and pass the Hessian to HiGHS in CSC format"""
-        if not self.quad_coef_dict:
-            return
 
         dim = self.highs.getNumCol()
 
@@ -233,12 +231,48 @@ class _MutableConstraintBounds:
         self.highs.changeRowBounds(row_ndx, lb, ub)
 
 
+class HighsConfig(PersistentBranchAndBoundConfig):
+    def __init__(
+        self,
+        description=None,
+        doc=None,
+        implicit=False,
+        implicit_domain=None,
+        visibility=0,
+    ):
+        PersistentBranchAndBoundConfig.__init__(
+            self,
+            description=description,
+            doc=doc,
+            implicit=implicit,
+            implicit_domain=implicit_domain,
+            visibility=visibility,
+        )
+        self.warmstart_discrete_vars: bool = self.declare(
+            'warmstart_discrete_vars',
+            ConfigValue(
+                default=False,
+                domain=bool,
+                description="If True, the current values of the integer variables "
+                "will be passed to HiGHS.",
+            ),
+        )
+
+
+class HighsSolutionLoader(PersistentSolutionLoader):
+    def get_number_of_solutions(self) -> int:
+        self._assert_solution_still_valid()
+        if self._solver._solver_model.getSolution().value_valid:
+            return 1
+        return 0
+
+
 class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
     """
     Interface to HiGHS
     """
 
-    CONFIG = PersistentBranchAndBoundConfig()
+    CONFIG = HighsConfig()
 
     _available = None
 
@@ -254,7 +288,7 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
         self._solver_con_to_pyomo_con_map = {}
         self._mutable_helpers = {}
         self._mutable_bounds = {}
-        self._last_results_object: Optional[Results] = None
+        self._last_results_object: Results | None = None
         self._sol = None
 
     def available(self):
@@ -278,11 +312,36 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
 
         return version
 
+    def _mipstart(self):
+        if self.version()[:2] < (1, 8):
+            logger.warning(
+                "Partial MIP starts require HiGHS >= 1.8; "
+                "ignoring warmstart_discrete_vars."
+            )
+            return
+        indices = []
+        values = []
+        for v_id, v_ndx in self._pyomo_var_to_solver_var_map.items():
+            v = self._vars[v_id][0]
+            if v.is_integer() and v.value is not None:
+                indices.append(v_ndx)
+                values.append(v.value)
+        if indices:
+            self._solver_model.setSolution(
+                len(indices),
+                np.array(indices, dtype=np.int32),
+                np.array(values, dtype=np.double),
+            )
+
     def _solve(self):
         config = self._active_config
         timer = config.timer
         options = config.solver_options
         ostreams = [io.StringIO()] + config.tee
+
+        # outside capture_output, so that warnings reach the logger
+        if config.warmstart_discrete_vars:
+            self._mipstart()
 
         with capture_output(output=TeeStream(*ostreams), capture_fd=True):
             self._solver_model.setOptionValue('log_to_console', True)
@@ -299,7 +358,13 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
             for key, option in options.items():
                 self._solver_model.setOptionValue(key, option)
             timer.start('optimize')
-            if self.version()[:2] >= (1, 8):
+            if (
+                self.version() >= (1, 8)
+                and not self._solver_model.HandleKeyboardInterrupt
+            ):
+                # Note: per #4147, setting this has a side-effect of
+                # unconditionally(!) registering a (new!) callback.  We
+                # will work around that bug by checking the flag first.
                 self._solver_model.HandleKeyboardInterrupt = True
             self._solver_model.run()
             timer.stop('optimize')
@@ -350,7 +415,7 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
 
         return lb, ub, vtype
 
-    def _add_variables(self, variables: List[VarData]):
+    def _add_variables(self, variables: list[VarData]):
         self._sol = None
         if self._last_results_object is not None:
             self._last_results_object.solution_loader.invalidate()
@@ -377,7 +442,7 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
             len(vtypes), np.array(indices), np.array(vtypes)
         )
 
-    def _add_parameters(self, params: List[ParamData]):
+    def _add_parameters(self, params: list[ParamData]):
         pass
 
     def _reinit(self):
@@ -409,7 +474,7 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
             if self._objective is None:
                 self.set_objective(None)
 
-    def _add_constraints(self, cons: List[ConstraintData]):
+    def _add_constraints(self, cons: list[ConstraintData]):
         self._sol = None
         if self._last_results_object is not None:
             self._last_results_object.solution_loader.invalidate()
@@ -489,13 +554,13 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
             np.array(coef_values, dtype=np.double),
         )
 
-    def _add_sos_constraints(self, cons: List[SOSConstraintData]):
+    def _add_sos_constraints(self, cons: list[SOSConstraintData]):
         if cons:
             raise NotImplementedError(
                 'Highs interface does not support SOS constraints'
             )
 
-    def _remove_constraints(self, cons: List[ConstraintData]):
+    def _remove_constraints(self, cons: list[ConstraintData]):
         self._sol = None
         if self._last_results_object is not None:
             self._last_results_object.solution_loader.invalidate()
@@ -520,13 +585,13 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
             {v: k for k, v in self._pyomo_con_to_solver_con_map.items()}
         )
 
-    def _remove_sos_constraints(self, cons: List[SOSConstraintData]):
+    def _remove_sos_constraints(self, cons: list[SOSConstraintData]):
         if cons:
             raise NotImplementedError(
                 'Highs interface does not support SOS constraints'
             )
 
-    def _remove_variables(self, variables: List[VarData]):
+    def _remove_variables(self, variables: list[VarData]):
         self._sol = None
         if self._last_results_object is not None:
             self._last_results_object.solution_loader.invalidate()
@@ -548,10 +613,10 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
         self._pyomo_var_to_solver_var_map.clear()
         self._pyomo_var_to_solver_var_map.update(new_var_map)
 
-    def _remove_parameters(self, params: List[ParamData]):
+    def _remove_parameters(self, params: list[ParamData]):
         pass
 
-    def _update_variables(self, variables: List[VarData]):
+    def _update_variables(self, variables: list[VarData]):
         self._sol = None
         if self._last_results_object is not None:
             self._last_results_object.solution_loader.invalidate()
@@ -671,7 +736,7 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
         status = highs.getModelStatus()
 
         results = Results()
-        results.solution_loader = PersistentSolutionLoader(self)
+        results.solution_loader = HighsSolutionLoader(self, self._model)
         results.solver_name = self.name
         results.solver_version = self.version()
         results.solver_config = config
@@ -679,7 +744,9 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
         results.timing_info.highs_time = highs.getRunTime()
 
         self._sol = highs.getSolution()
-        has_feasible_solution = self._sol.value_valid
+        info = highs.getInfo()
+        # 0: None, 1: Infeasible, 2: Feasible
+        has_feasible_solution = info.primal_solution_status == 2
         if status == highspy.HighsModelStatus.kOptimal:
             results.solution_status = SolutionStatus.optimal
         elif has_feasible_solution:
@@ -737,12 +804,15 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
 
         results.incumbent_objective = None
         results.objective_bound = None
-        info = highs.getInfo()
         if self._objective is not None:
             if has_feasible_solution:
                 results.incumbent_objective = info.objective_function_value
             if info.mip_node_count == -1:
-                if has_feasible_solution:
+                if (
+                    has_feasible_solution
+                    and results.termination_condition
+                    == TerminationCondition.convergenceCriteriaSatisfied
+                ):
                     results.objective_bound = info.objective_function_value
                 else:
                     results.objective_bound = None
@@ -760,7 +830,7 @@ class Highs(PersistentSolverMixin, PersistentSolverUtils, PersistentSolverBase):
 
         if config.load_solutions:
             if has_feasible_solution:
-                self._load_vars()
+                results.solution_loader.load_solution()
             else:
                 raise NoFeasibleSolutionError()
         timer.stop('load solution')

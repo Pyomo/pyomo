@@ -225,7 +225,11 @@ class Highs(PersistentBase, PersistentSolver):
 
     def _warm_start(self):
         # Collect all variable values
-        col_value = np.zeros(len(self._pyomo_var_to_solver_var_map))
+        col_value = np.full(
+            len(self._pyomo_var_to_solver_var_map),
+            getattr(highspy, "kHighsUndefined", 0.0),
+            dtype=float,
+        )
         has_values = False
 
         for var_id, col_ndx in self._pyomo_var_to_solver_var_map.items():
@@ -271,7 +275,13 @@ class Highs(PersistentBase, PersistentSolver):
             if config.warmstart:
                 self._warm_start()
             timer.start('optimize')
-            if self.version()[:2] >= (1, 8):
+            if (
+                self.version() >= (1, 8)
+                and not self._solver_model.HandleKeyboardInterrupt
+            ):
+                # Note: per #4147, setting this has a side-effect of
+                # unconditionally(!) registering a (new!) callback.  We
+                # will work around that bug by checking the flag first.
                 self._solver_model.HandleKeyboardInterrupt = True
             self._solver_model.run()
             timer.stop('optimize')
