@@ -30,6 +30,7 @@ _supported_algorithms = {
     'LBB': ('gdpopt.lbb', 'Logic-based Branch and Bound'),
     'RIC': ('gdpopt.ric', 'Relaxation with Integer Cuts'),
     'enumerate': ('gdpopt.enumerate', 'Enumeration of discrete solutions'),
+    'LDSDA': ('gdpopt.ldsda', 'Logic-based Discrete-Steepest Descent Algorithm'),
 }
 
 
