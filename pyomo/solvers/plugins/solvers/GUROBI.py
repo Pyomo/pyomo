@@ -545,11 +545,13 @@ class GUROBISHELL(ILMLicensedSystemCallSolver):
                     else:
                         try:
                             val = float(tokens[1])
-                            ival = int(val)
-                            if val == ival:
-                                val = ival
                         except ValueError:
                             val = tokens[1]
+                        else:
+                            # is_integer() is False for inf and nan, so an
+                            # infinite bound (infeasible model) stays a float
+                            if val.is_integer():
+                                val = int(val)
                         setattr(results.problem, tokens[0], val)
                 elif section == 3:
                     if tokens[0] == 'status':
