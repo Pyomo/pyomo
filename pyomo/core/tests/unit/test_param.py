@@ -2597,6 +2597,26 @@ class MiscIndexedParamBehaviorTests(unittest.TestCase):
         m.b.r = Param(Integers, initialize=lambda b, i: b.offset * i)
         self.assertEqual(m.b.r[5], 500)
 
+    def test_scalar_default_callback_receives_owning_block(self):
+        # A default= callback that takes only the block argument is
+        # evaluated at construction (and by default() / pprint()); it
+        # must receive the owning block, not the Param itself
+        m = ConcreteModel()
+        m.b = Block()
+        m.b.offset = Param(initialize=100)
+        seen = []
+
+        def _default(b):
+            seen.append(b)
+            return b.offset + 1
+
+        m.b.p = Param(default=_default, domain=Any)
+        self.assertEqual(value(m.b.p), 101)
+        self.assertEqual(m.b.p.default(), 101)
+        self.assertTrue(seen)
+        for b in seen:
+            self.assertIs(b, m.b)
+
     def test_immutable_dynamic_indexing_sets(self):
         m = ConcreteModel()
         m.I = Set(initialize=[0, 2])
