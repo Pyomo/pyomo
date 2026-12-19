@@ -11,6 +11,7 @@ import pyomo.common.unittest as unittest
 import pyomo.environ as pyo
 
 from pyomo.common.log import LoggingIntercept
+from pyomo.common.tee import capture_output
 from pyomo.contrib.solver.solvers.highs import Highs
 
 opt = Highs()
@@ -18,8 +19,22 @@ if not opt.available():
     raise unittest.SkipTest
 
 
+class NoWarningOrErrorTestCase(unittest.TestCase):
+    """Fail a test whose output (also what HiGHS prints) has a line
+    starting with "WARNING:" or "ERROR:".
+    """
+
+    def setUp(self):
+        # Cleanups run in reverse order: the capture ends before the check
+        self.addCleanup(self._check_output)
+        self._output = self.enterContext(capture_output(capture_fd=True))
+
+    def _check_output(self):
+        self.assertNotRegex(self._output.getvalue(), "(?m)^(WARNING|ERROR):")
+
+
 @unittest.pytest.mark.solver("highs")
-class TestBugs(unittest.TestCase):
+class TestBugs(NoWarningOrErrorTestCase):
     def test_mutable_params_with_remove_cons(self):
         m = pyo.ConcreteModel()
         m.x = pyo.Var(bounds=(-10, 10))
@@ -43,6 +58,32 @@ class TestBugs(unittest.TestCase):
         m.p2.value = 2
         res = opt.solve(m)
         self.assertAlmostEqual(res.objective_bound, -8)
+
+    def test_mutable_linear_coefficient_updates(self):
+        # Every change of a mutable coefficient on re-solve (0 -> 0,
+        # 0 -> nonzero, nonzero -> 0, nonzero -> other nonzero, unchanged),
+        # without the HiGHS warning on a coefficient set to 0 that is not
+        # in the matrix (checked by NoWarningOrErrorTestCase)
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var([0, 1, 2], bounds=(0, 10))
+        m.p = pyo.Param([0, 1, 2], mutable=True, initialize={0: 0, 1: 1, 2: 0})
+        m.c = pyo.Constraint(expr=sum(m.p[i] * m.x[i] for i in m.x) <= 5)
+        m.obj = pyo.Objective(expr=-sum(m.x[i] for i in m.x), sense=pyo.minimize)
+
+        opt = Highs()
+        for p, obj, x in [
+            ((0, 1, 0), -25, (10, 5, 10)),
+            ((0, 2, 0), -22.5, (10, 2.5, 10)),
+            ((1, 2, 0), -15, (5, 0, 10)),
+            ((0, 0, 1), -25, (10, 10, 5)),
+            ((0, 0, 1), -25, (10, 10, 5)),
+        ]:
+            for i in m.p:
+                m.p[i].value = p[i]
+            opt.solve(m)
+            self.assertAlmostEqual(pyo.value(m.obj), obj)
+            for i in m.x:
+                self.assertAlmostEqual(m.x[i].value, x[i])
 
     def test_mutable_params_with_remove_vars(self):
         m = pyo.ConcreteModel()
@@ -138,7 +179,7 @@ class TestBugs(unittest.TestCase):
 
 
 @unittest.pytest.mark.solver("highs")
-class TestWarmStart(unittest.TestCase):
+class TestWarmStart(NoWarningOrErrorTestCase):
     def make_model(self):
         m = pyo.ConcreteModel()
 
