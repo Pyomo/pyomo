@@ -1312,10 +1312,8 @@ def discrete_solve(
         else:
             # since there are no state variables, we do not need
             # a subsolver to solve the scenario simulation problem.
-            # for cases where there are no second-stage variables
-            # or state variables, this also protects against
-            # subsolvers that do not allow models with zero
-            # unfixed variables
+            # this also protects against subsolvers that
+            # do not allow models with zero unfixed variables
 
             # scenario simulation is 'solved'; finalize the results
             violating_param_realization, scaled_violations, found_violation = (
