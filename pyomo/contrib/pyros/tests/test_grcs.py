@@ -577,12 +577,6 @@ class TestPyROSSolveDiscreteSet(unittest.TestCase):
             second_stage_variables=m.z,
             uncertain_params=m.q,
             uncertainty_set=DiscreteScenarioSet([[1], [2], [3]]),
-            # since there are no effective second-stage
-            # or state variables, the separation model will
-            # not be solved with a subsolver.
-            # if the subsolver were called on the separation model,
-            # then an exception would have been encountered, since
-            # IPOPT doesn't allow models with zero unfixed variables
             local_solver="ipopt",
             global_solver="ipopt",
             decision_rule_order=2,
