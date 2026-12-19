@@ -680,7 +680,7 @@ class Param(IndexedComponent, IndexedComponent_NDArrayMixin):
         if self._default is None:
             return Param.NoValue
         if self._default.constant():
-            return self._default(self, None)
+            return self._default(self.parent_block(), None)
         return self._default
 
     def _getitem_when_not_present(self, index):
@@ -915,7 +915,7 @@ class Param(IndexedComponent, IndexedComponent_NDArrayMixin):
             # the domain.
             #
             if self._default is not None and self._default.constant():
-                val = self._default(self, None)
+                val = self._default(self.parent_block(), None)
                 if (
                     val is not Param.NoValue
                     and type(val) in native_types
@@ -976,7 +976,7 @@ class Param(IndexedComponent, IndexedComponent_NDArrayMixin):
         if self._default is None:
             default = "None"  # for backwards compatibility in reporting
         elif self._default.constant():
-            default = str(self._default(self, None))
+            default = str(self._default(self.parent_block(), None))
         else:
             default = "(function)"
         if self._mutable or not self.is_indexed():

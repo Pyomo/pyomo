@@ -8,10 +8,15 @@
 # ____________________________________________________________________________________
 
 """Simple example of nonlinear problem modeled with GDP framework.
-Taken from Example 1 of the paper "New Algorithms for Nonlinear Generalized Disjunctive Programming" by Lee and Grossmann
 
-This GDP problem has one disjunction containing three terms, and exactly one of them must be true. The literature can be found here:
-https://egon.cheme.cmu.edu/Papers/LeeNewAlgo.pdf
+Taken from Example 1 of the paper:
+
+   S. Lee and I. E. Grossmann. "New Algorithms for Nonlinear Generalized
+   Disjunctive Programming" Computers & Chemical Engineering 24(9-10),
+   pp. 2125-2141. 2000.  https://doi.org/10.1016/S0098-1354(00)00581-0
+
+This GDP problem has one disjunction containing three terms, and exactly
+one of them must be true.
 
 """
 
