@@ -847,6 +847,8 @@ class _NLWriter_impl:
                     if id(v) not in var_map:
                         _id = id(v)
                         var_map[_id] = v
+                        var_bounds[_id] = v.bounds
+                        var_values[_id] = v.value
                         con_vars_linear.add(_id)
 
         obj_vars = obj_vars_linear | obj_vars_nonlinear
