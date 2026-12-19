@@ -147,6 +147,18 @@ e.g.,
     >>> cov_method = "reduced_hessian"
     >>> cov = pest.cov_est(method=cov_method)
 
+Singular or indefinite Fisher information matrix
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+If the Fisher information matrix (FIM) is singular, indefinite or has non-finite entries,
+:class:`~pyomo.contrib.parmest.parmest.Estimator.cov_est` raises a ``RuntimeError`` that
+names the parameters involved. A singular FIM means the data do not determine every
+parameter. The checks are made on the FIM scaled to a unit diagonal, so they do not depend
+on the units of the parameters.
+
+For the "reduced_hessian" method, the same checks are applied to the inverse reduced
+Hessian. A ``RuntimeError`` is also raised if its solve does not terminate optimally.
+
 Bootstrapping
 -------------
 
