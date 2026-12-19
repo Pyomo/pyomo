@@ -106,6 +106,9 @@ Step 2: Load the Data and Create a List of Experiments
 Load the experimental data into Python and create an instance of your
 :class:`~pyomo.contrib.parmest.experiment.Experiment` class for each set of experimental data.
 In this example, each measurement of `y` is treated as a separate experiment.
+Experiments may measure different outputs or numbers of data points. Within one
+experiment, outputs measured at different data points require
+``obj_function="SSE_weighted"`` with a ``measurement_error`` for every output.
 
 .. doctest::
     :skipif: not __import__('pyomo.contrib.parmest.parmest').contrib.parmest.parmest.parmest_available

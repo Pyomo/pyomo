@@ -47,9 +47,11 @@ implemented in parmest.
     :math:`\boldsymbol{\Sigma}_{\boldsymbol{y}}` is the measurement error covariance matrix, and :math:`\sigma^2`
     is the variance of the measurement error. When the standard deviation of the measurement error is not supplied
     by the user, parmest approximates :math:`\sigma^2` as:
-    :math:`\hat{\sigma}^2 = \frac{1}{n-p} \sum_{i=1}^{n} \boldsymbol{\varepsilon}_{i}(\boldsymbol{\theta})^{\text{T}}
-    \boldsymbol{\varepsilon}_{i}(\boldsymbol{\theta})`, and :math:`\boldsymbol{\varepsilon}_{i} \in \mathbb{R}^m`
-    are the residuals between the data and model for experiment :math:`i`.
+    :math:`\hat{\sigma}^2 = \frac{1}{N-p} \sum_{i=1}^{n} \boldsymbol{\varepsilon}_{i}(\boldsymbol{\theta})^{\text{T}}
+    \boldsymbol{\varepsilon}_{i}(\boldsymbol{\theta})`, where :math:`\boldsymbol{\varepsilon}_{i}` are the
+    residuals between the data and model for experiment :math:`i` and :math:`N` is the total number of
+    residuals (measured values) in all experiments, e.g., :math:`N = nm` when each experiment measures
+    :math:`m` outputs once.
 
     In parmest, this method computes the inverse of the Hessian by scaling the
     objective function (SSE or WSSE) with a constant probability factor, :math:`\frac{1}{n}`.
