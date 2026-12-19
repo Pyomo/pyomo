@@ -40,6 +40,11 @@ from pyomo.common.dependencies import (
     scipy_available,
 )
 
+from pyomo.common.collections import ComponentMap
+from pyomo.core.expr.calculus.derivatives import differentiate
+from pyomo.core.expr.visitor import identify_variables, identify_mutable_parameters
+from pyomo.util.calc_var_value import calculate_variable_from_constraint
+
 from pyomo.common.errors import DeveloperError
 from pyomo.common.timing import TicTocTimer
 
@@ -155,8 +160,11 @@ class DesignOfExperiments:
             here has been scaled by the parameter values)
         jac_initial:
             2D numpy array as the initial values for the sensitivity matrix.
+            If None, derive values from the solved finite-difference scenarios.
         fim_initial:
-            2D numpy array as the initial values for the FIM.
+            2D numpy array as the initial values for the FIM. If None, compute
+            values from the initialized sensitivity matrix, measurement errors,
+            and prior FIM. Explicit constructor initial arrays are preserved.
         L_diagonal_lower_bound:
             Lower bound for the values of the lower triangular Cholesky factorization
             matrix.
@@ -216,6 +224,8 @@ class DesignOfExperiments:
         # Set the initial values for the jacobian, fim, and L matrices
         self.jac_initial = jac_initial
         self.fim_initial = fim_initial
+        self._user_provided_jac_initial = jac_initial is not None
+        self._user_provided_fim_initial = fim_initial is not None
 
         # Set the lower bound on the Cholesky lower triangular matrix
         self.L_diagonal_lower_bound = L_diagonal_lower_bound
@@ -279,13 +289,13 @@ class DesignOfExperiments:
         Parameters
         ----------
         model: model to run the DoE, default: None (self.model)
-        results_file: string name of the file path to save the results
+        results_file: string or pathlib.Path specifying where to save the results
                       to in the form of a .json file
                       default: None --> don't save
         """
         # Check results file name
         if results_file is not None:
-            if type(results_file) not in [pathlib.Path, str]:
+            if not isinstance(results_file, (pathlib.Path, str)):
                 raise ValueError(
                     "``results_file`` must be either a Path object or a string."
                 )
@@ -647,6 +657,69 @@ class DesignOfExperiments:
 
         return self._computed_FIM
 
+    def _adjust_bounds_for_fd_perturbation(self, unknown_parameters):
+        """
+        Widen the declared bounds of unknown-parameter Vars when a finite
+        difference perturbation would fall outside them.
+
+        Parameters are fixed during these solves. Widening bounds preserves
+        the requested perturbation and replaces repeated W1002 messages with
+        one explanatory warning per parameter.
+
+        Parameters
+        ----------
+        unknown_parameters : mapping
+            Map each unknown-parameter Var to its nominal value.
+
+        Returns
+        -------
+        list
+            List of ``(param, lb, ub)`` tuples giving each adjusted Var and its
+            original bounds, so the caller may restore them after the finite
+            difference computation if appropriate.
+        """
+        original_bounds = []
+        for param, nominal in unknown_parameters.items():
+            lb, ub = param.lb, param.ub
+            # Nothing to violate if the Var is unbounded on both sides
+            if lb is None and ub is None:
+                continue
+
+            # Perturbed values this parameter will take across the FD scenarios
+            if self.fd_formula == FiniteDifferenceStep.central:
+                perturbed = [nominal * (1 + self.step), nominal * (1 - self.step)]
+            elif self.fd_formula == FiniteDifferenceStep.forward:
+                perturbed = [nominal * (1 + self.step)]
+            elif self.fd_formula == FiniteDifferenceStep.backward:
+                perturbed = [nominal * (1 - self.step)]
+            else:
+                continue
+
+            new_lb, new_ub = lb, ub
+            if lb is not None and min(perturbed) < lb:
+                new_lb = min(perturbed)
+            if ub is not None and max(perturbed) > ub:
+                new_ub = max(perturbed)
+
+            # No adjustment needed if every perturbation is within bounds
+            if new_lb == lb and new_ub == ub:
+                continue
+
+            self.logger.warning(
+                "Finite difference perturbation of unknown parameter '%s' "
+                "(perturbed range [%s, %s]) falls outside its declared bounds "
+                "(%s, %s). Widening the bounds to (%s, %s) for the finite "
+                "difference computation. The unknown parameters are fixed "
+                "during these solves, so this does not change the computed "
+                "sensitivities or FIM."
+                % (param.name, min(perturbed), max(perturbed), lb, ub, new_lb, new_ub)
+            )
+            original_bounds.append((param, param.lower, param.upper))
+            param.setlb(new_lb)
+            param.setub(new_ub)
+
+        return original_bounds
+
     # Use a sequential method to get the FIM
     def _sequential_FIM(self, model=None):
         """
@@ -697,56 +770,63 @@ class DesignOfExperiments:
         for comp in model.experiment_inputs:
             comp.fix()
 
-        measurement_vals = []
-        # In a loop.....
-        # Calculate measurement values for each scenario
-        for s in model.scenarios:
-            # Perturbation to be (1 + diff) * param_value
-            if self.fd_formula == FiniteDifferenceStep.central:
-                diff = self.step * (
-                    (-1) ** s
-                )  # Positive perturbation, even; negative, odd
-            elif self.fd_formula == FiniteDifferenceStep.backward:
-                diff = (
-                    self.step * -1 * (s != 0)
-                )  # Backward always negative perturbation; 0 at s = 0
-            elif self.fd_formula == FiniteDifferenceStep.forward:
-                diff = self.step * (s != 0)  # Forward always positive; 0 at s = 0
+        # Widen any unknown-parameter bounds that the finite difference
+        # perturbations would violate (see _adjust_bounds_for_fd_perturbation).
+        # The original bounds are restored after the FD computation below.
+        original_param_bounds = self._adjust_bounds_for_fd_perturbation(
+            model.unknown_parameters
+        )
 
-            # If we are doing forward/backward, no change for s=0
-            skip_param_update = (
-                self.fd_formula
-                in [FiniteDifferenceStep.forward, FiniteDifferenceStep.backward]
-            ) and (s == 0)
-            if not skip_param_update:
-                param = model.parameter_scenarios[s]
-                # Update parameter values for the given finite difference scenario
-                param.set_value(model.unknown_parameters[param] * (1 + diff))
-            else:
-                continue
-
-            # Simulate the model
+        def solve_and_record(context):
+            """Solve the current scenario and evaluate outputs before resetting it."""
             try:
                 res = self.solver.solve(model, tee=self.tee)
                 pyo.assert_optimal_termination(res)
-            except:
-                # TODO: Make error message more verbose,
-                #       (i.e., add unknown parameter values so the user
-                #       can try to solve the model instance outside of
-                #       the pyomo.DoE framework)
+            except Exception as err:
                 raise RuntimeError(
-                    "Model from experiment did not solve appropriately."
-                    " Make sure the model is well-posed."
-                )
+                    "Model from experiment did not solve appropriately during "
+                    f"{context}. Make sure the model is well-posed."
+                ) from err
+            return [pyo.value(output) for output in model.experiment_outputs]
 
-            # Reset value of parameter to default value
-            # before computing finite difference perturbation
-            param.set_value(model.unknown_parameters[param])
+        measurement_vals = []
+        try:
+            # Warm-start perturbations from the solved nominal model. One-sided
+            # formulas also need the nominal response as their first column.
+            for param, nominal in model.unknown_parameters.items():
+                param.set_value(nominal)
+            nominal_outputs = solve_and_record("the nominal solve")
+            if self.fd_formula != FiniteDifferenceStep.central:
+                measurement_vals.append(nominal_outputs)
 
-            # Extract the measurement values for the scenario and append
-            measurement_vals.append(
-                [pyo.value(k) for k, v in model.experiment_outputs.items()]
-            )
+            for s in model.scenarios:
+                if self.fd_formula == FiniteDifferenceStep.central:
+                    diff = self.step * (-1) ** s
+                elif s == 0:
+                    # The nominal response was already computed above.
+                    continue
+                elif self.fd_formula == FiniteDifferenceStep.forward:
+                    diff = self.step
+                else:
+                    diff = -self.step
+
+                param = model.parameter_scenarios[s]
+                try:
+                    param.set_value(model.unknown_parameters[param] * (1 + diff))
+                    # Read outputs before resetting the parameter: Expressions
+                    # can depend directly on its perturbed value.
+                    measurement_vals.append(
+                        solve_and_record(
+                            f"finite difference scenario {s} ({param.name})"
+                        )
+                    )
+                finally:
+                    param.set_value(model.unknown_parameters[param])
+        finally:
+            # Restore bounds even when a nominal or perturbed solve fails.
+            for param, lb, ub in original_param_bounds:
+                param.setlb(lb)
+                param.setub(ub)
 
         # Use the measurement outputs to make the Q matrix
         measurement_vals_np = np.array(measurement_vals).T
@@ -767,16 +847,19 @@ class DesignOfExperiments:
         for k, v in model.unknown_parameters.items():
             curr_step = v * self.step
 
+            # Column layout of measurement_vals_np: central stores a (+, -) pair
+            # per parameter. Forward and backward store the nominal response in
+            # column 0, then one perturbed response per parameter (hence i + 1).
             if self.fd_formula == FiniteDifferenceStep.central:
                 col_1 = 2 * i
                 col_2 = 2 * i + 1
                 curr_step *= 2
             elif self.fd_formula == FiniteDifferenceStep.forward:
-                col_1 = i
+                col_1 = i + 1
                 col_2 = 0
             elif self.fd_formula == FiniteDifferenceStep.backward:
                 col_1 = 0
-                col_2 = i
+                col_2 = i + 1
 
             # If scale_nominal_param_value is active, scale
             # by nominal parameter value (v)
@@ -805,6 +888,69 @@ class DesignOfExperiments:
         # Compute and record FIM
         self.seq_FIM = self.seq_jac.T @ cov_y @ self.seq_jac + self.prior_FIM
 
+    def _extract_kaug_output_jacobian(self, model, sensitivities, column_names):
+        """Apply the chain rule to measurement outputs at the solved model state.
+
+        Parameters
+        ----------
+        model : ConcreteModel
+            Labeled experiment used to compute the k_aug sensitivities.
+        sensitivities : ndarray
+            Variable-by-parameter sensitivities in NL column order.
+        column_names : list of str
+            Variable names returned by the sensitivity toolbox.
+
+        Returns
+        -------
+        ndarray
+            Unscaled output-by-parameter Jacobian in suffix order.
+
+        Raises
+        ------
+        ValueError
+            If dimensions disagree or an unfixed output dependency has no
+            k_aug sensitivity. Only fixed non-parameter variables have zero
+            sensitivities by definition.
+        """
+        n_parameters = len(model.unknown_parameters)
+        sensitivities = np.asarray(sensitivities)
+        if sensitivities.shape != (len(column_names), n_parameters):
+            raise ValueError("k_aug sensitivity dimensions do not match the model.")
+
+        # Resolve external NL names once; use component identity thereafter.
+        variable_sensitivities = ComponentMap()
+        for i, name in enumerate(column_names):
+            component = model.find_component(name)
+            if component is not None:
+                variable_sensitivities[component] = sensitivities[i]
+        parameter_sensitivities = ComponentMap(
+            (parameter, row)
+            for parameter, row in zip(model.unknown_parameters, np.eye(n_parameters))
+        )
+        jacobian = np.zeros((len(model.experiment_outputs), n_parameters))
+        for i, output in enumerate(model.experiment_outputs):
+            dependencies = list(identify_variables(output, include_fixed=True))
+            dependencies.extend(
+                parameter
+                for parameter in identify_mutable_parameters(output)
+                if parameter in parameter_sensitivities
+            )
+            partials = differentiate(output, wrt_list=dependencies)
+            for dependency, partial in zip(dependencies, partials):
+                if dependency in parameter_sensitivities:
+                    row = parameter_sensitivities[dependency]
+                elif dependency.fixed:
+                    continue
+                elif dependency in variable_sensitivities:
+                    row = variable_sensitivities[dependency]
+                else:
+                    raise ValueError(
+                        f"No k_aug sensitivity for unfixed variable '{dependency.name}' "
+                        f"in experiment output '{output.name}'."
+                    )
+                jacobian[i] += partial * row
+        return jacobian
+
     # Use kaug to get FIM
     def _kaug_FIM(self, model=None):
         """
@@ -832,7 +978,27 @@ class DesignOfExperiments:
         for comp in model.experiment_inputs:
             comp.fix()
 
-        self.solver.solve(model, tee=self.tee)
+        inequalities = [
+            constraint
+            for constraint in model.component_data_objects(
+                pyo.Constraint, active=True, descend_into=True
+            )
+            if not constraint.equality
+        ]
+        if inequalities:
+            self.logger.warning(
+                "Computing the FIM with k_aug on a model containing %s active "
+                "inequality constraint(s) (first: '%s'). k_aug may reject this "
+                "formulation, even when the inequalities are satisfied at the "
+                "nominal solution. Consider method='sequential' or an equivalent "
+                "formulation with explicit slack variables. The calculation "
+                "will proceed without modifying the inequalities.",
+                len(inequalities),
+                inequalities[0].name,
+            )
+
+        result = self.solver.solve(model, tee=self.tee)
+        pyo.assert_optimal_termination(result)
 
         # Probe the solved model for dsdp results (sensitivities s.t. parameters)
         params_dict = {k.name: v for k, v in model.unknown_parameters.items()}
@@ -843,26 +1009,7 @@ class DesignOfExperiments:
         # analyze result
         dsdp_array = dsdp_re.toarray().T
 
-        # store dsdp returned
-        dsdp_extract = []
-        # get right lines from results
-        measurement_index = []
-
-        # loop over measurement variables and their time points
-        for k, v in model.experiment_outputs.items():
-            name = k.name
-            try:
-                kaug_no = col.index(name)
-                measurement_index.append(kaug_no)
-                # get right line of dsdp
-                dsdp_extract.append(dsdp_array[kaug_no])
-            except:
-                # k_aug does not provide value for fixed variables
-                self.logger.debug("The variable is fixed:  %s", name)
-                # produce the sensitivity for fixed variables
-                zero_sens = np.zeros(len(params_names))
-                # for fixed variables, the sensitivity are a zero vector
-                dsdp_extract.append(zero_sens)
+        dsdp_extract = self._extract_kaug_output_jacobian(model, dsdp_array, col)
 
         # Extract and calculate sensitivity if scaled by constants or parameters.
         jac = [[] for k in params_names]
@@ -1100,8 +1247,7 @@ class DesignOfExperiments:
             var_lo = cuid.find_component_on(m.scenario_blocks[s2])
 
             param = m.parameter_scenarios[max(s1, s2)]
-            param_loc = pyo.ComponentUID(param).find_component_on(m.scenario_blocks[0])
-            param_val = m.scenario_blocks[0].unknown_parameters[param_loc]
+            param_val = m.scenario_blocks[0].unknown_parameters[param]
             param_diff = param_val * fd_step_mult * self.step
 
             if self.scale_nominal_param_value:
@@ -1186,6 +1332,61 @@ class DesignOfExperiments:
                         model.fim[p, q].fix(0.0)
                         if self.objective_option == ObjectiveLib.trace:
                             model.fim_inv[p, q].fix(0.0)
+
+        self._initialize_fim_assembly_from_scenarios(model)
+
+    def _initialize_fim_assembly_from_scenarios(self, model):
+        """Seed default assembly values from solved scenarios without solving again.
+
+        Parameters
+        ----------
+        model : ConcreteModel
+            DoE model with Jacobian and FIM constraints already constructed.
+
+        Notes
+        -----
+        Explicit constructor initial arrays are preserved independently. If only
+        the Jacobian is supplied, the default FIM is computed from that Jacobian.
+        Scenario states and variable fixed flags are not changed.
+        """
+        if not self._user_provided_jac_initial:
+            for index, constraint in model.jacobian_constraint.items():
+                calculate_variable_from_constraint(
+                    model.sensitivity_jacobian[index], constraint
+                )
+            self.jac_initial = np.array(
+                [
+                    [
+                        pyo.value(model.sensitivity_jacobian[n, p])
+                        for p in model.parameter_names
+                    ]
+                    for n in model.output_names
+                ]
+            )
+
+        if not self._user_provided_fim_initial:
+            # Evaluate information sums before upper-triangle symmetry equations.
+            names = list(model.parameter_names)
+            for i, p in enumerate(names):
+                for q in names[: i + 1]:
+                    calculate_variable_from_constraint(
+                        model.fim[p, q], model.fim_constraint[p, q]
+                    )
+            if not self.only_compute_fim_lower:
+                for i, p in enumerate(names):
+                    for q in names[i + 1 :]:
+                        model.fim[p, q].set_value(pyo.value(model.fim[q, p]))
+            self.fim_initial = self._get_fim_numpy(model)
+
+        # Keep objective auxiliaries consistent with the resulting FIM.
+        if hasattr(model, "L"):
+            self._initialize_cholesky_from_fim(model)
+        elif hasattr(model, "fim_inv"):
+            inverse = np.linalg.pinv(self._get_fim_numpy(model))
+            for i, p in enumerate(model.parameter_names):
+                for j, q in enumerate(model.parameter_names):
+                    if not model.fim_inv[p, q].fixed:
+                        model.fim_inv[p, q].set_value(inverse[i, j])
 
     # Create scenario block structure
     def _generate_scenario_blocks(self, model=None):
@@ -1293,6 +1494,15 @@ class DesignOfExperiments:
         for comp in model.base_model.experiment_inputs:
             comp.unfix()
 
+        # Widen any unknown-parameter bounds that the finite difference
+        # perturbations would violate (see _adjust_bounds_for_fd_perturbation).
+        # This is done on ``base_model`` *before* the scenario blocks are cloned
+        # from it, so each scenario block inherits the widened bounds and no
+        # per-scenario W1002 warnings are emitted. The bounds are intentionally
+        # not restored: each scenario block permanently holds its perturbed
+        # (fixed) parameter value, which must remain within bounds.
+        self._adjust_bounds_for_fd_perturbation(model.base_model.unknown_parameters)
+
         # Generate blocks for finite difference scenarios
         def build_block_scenarios(b, s):
             # Generate model for the finite difference scenario
@@ -1361,6 +1571,12 @@ class DesignOfExperiments:
             model.add_component(
                 con_name, pyo.Constraint(model.scenarios, rule=global_design_fixing)
             )
+
+        # Keep metadata attached to retained components before deleting the base.
+        for scenario, parameter in list(model.parameter_scenarios.items()):
+            model.parameter_scenarios[scenario] = pyo.ComponentUID(
+                parameter, context=model.base_model
+            ).find_component_on(model.scenario_blocks[0])
 
         # Clean up the base model used to generate the scenarios
         model.del_component(model.base_model)
@@ -2764,7 +2980,7 @@ class DesignOfExperiments:
     # Gets the measurement error values from an existing model
     def get_measurement_error_values(self, model=None):
         """
-        Gets the experiment output values (sigma)
+        Gets the measurement error values (sigma)
         from the model specified.
 
         Parameters
@@ -2789,11 +3005,11 @@ class DesignOfExperiments:
                 )
 
             sigma_vals = [
-                pyo.value(k)
+                pyo.value(v)
                 for k, v in model.scenario_blocks[0].measurement_error.items()
             ]
         else:
-            sigma_vals = [pyo.value(k) for k, v in model.measurement_error.items()]
+            sigma_vals = [pyo.value(v) for k, v in model.measurement_error.items()]
 
         return sigma_vals
 
