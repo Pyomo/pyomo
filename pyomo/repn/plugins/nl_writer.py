@@ -73,6 +73,30 @@ inf = float('inf')
 minus_inf = -inf
 allowable_binary_var_bounds = {(0, 0), (0, 1), (1, 1)}
 
+# Relative tolerance below which a linear coefficient produced by adding
+# terms during linear presolve is considered to have cancelled to zero
+# (~50 ulps; observed round-off residuals are 1-2 ulps)
+CANCELLATION_RTOL = 1e-14
+
+
+def _cancels(new_coef, old_coef):
+    return abs(new_coef) <= CANCELLATION_RTOL * abs(old_coef)
+
+
+# When linear presolve eliminates y := a*x + b and both variables have
+# initial values, the initial value of x is the average of x and the
+# value implied by y only if the two agree in sign and are within this
+# ratio of each other; otherwise x keeps its own value.
+PRESOLVE_INIT_AVERAGE_RATIO = 10
+
+
+def _comparable(v1, v2):
+    if v1 * v2 <= 0:
+        return v1 == v2
+    v1, v2 = abs(v1), abs(v2)
+    return max(v1, v2) <= PRESOLVE_INIT_AVERAGE_RATIO * min(v1, v2)
+
+
 ScalingFactors = namedtuple(
     'ScalingFactors', ['variables', 'constraints', 'objectives']
 )
@@ -1833,12 +1857,18 @@ class _NLWriter_impl:
                 if y_init is not None:
                     # Y has a value
                     x_init = var_values[x]
+                    x_implied = (y_init - b) / a
                     if x_init is None:
                         # X does not; just use the one calculated from Y
-                        x_init = (y_init - b) / a
-                    else:
-                        # X does too, use the average of the two values
-                        x_init = (x_init + (y_init - b) / a) / 2.0
+                        x_init = x_implied
+                    elif _comparable(x_init, x_implied):
+                        # X does too, and the two values agree in sign
+                        # and order of magnitude: use their average
+                        x_init = (x_init + x_implied) / 2.0
+                    # Otherwise keep X's own value: estimates that
+                    # differ in sign or by orders of magnitude usually
+                    # mean one of the variables was never initialized,
+                    # and their average would be wrong for both.
                     # Ensure that the initial value respects the
                     # tightened bounds
                     if x_ub is not None and x_init > x_ub:
@@ -1866,8 +1896,12 @@ class _NLWriter_impl:
                 nnz = old_nnz - 1
                 expr_info.const += c * b
                 if x in expr_info.linear:
+                    old_coef = expr_info.linear[x]
                     expr_info.linear[x] += c * a
-                    if expr_info.linear[x] == 0:
+                    # Treat cancellation to within round-off as exact
+                    # (a residual like 1e-16*x is not a real coefficient
+                    # and would corrupt later eliminations / bounds)
+                    if _cancels(expr_info.linear[x], old_coef):
                         nnz -= 1
                         coef = expr_info.linear.pop(x)
                 elif a:
@@ -1897,7 +1931,12 @@ class _NLWriter_impl:
                 c = expr_info.linear.pop(_id, 0)
                 expr_info.const += c * b
                 if x in expr_info.linear:
+                    old_coef = expr_info.linear[x]
                     expr_info.linear[x] += c * a
+                    if _cancels(expr_info.linear[x], old_coef):
+                        del expr_info.linear[x]
+                        if not expr_info.linear:
+                            nl_map[resubst] = template.const % expr_info.const
                 elif a:
                     expr_info.linear[x] = c * a
                 elif not expr_info.linear:
