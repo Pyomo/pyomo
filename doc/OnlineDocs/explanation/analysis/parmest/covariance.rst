@@ -191,44 +191,38 @@ can be computed without relying on strong distributional assumptions. This metho
 Likelihood Ratio Test
 ---------------------
 
-The likelihood ratio test is a non-intrusive method that compares how well two parameter sets explain the
-observed data: an unconstrained set and a constrained set defined by the null hypothesis. It is commonly used
-to assess whether restricting parameters significantly degrades model fit. This method is summarized as follows:
+Fit the model with :meth:`~pyomo.contrib.parmest.parmest.Estimator.theta_est`, evaluate candidate parameter values with
+:meth:`~pyomo.contrib.parmest.parmest.Estimator.objective_at_theta`, and classify them with
+:meth:`~pyomo.contrib.parmest.parmest.Estimator.likelihood_ratio_test`, which adds a Boolean column for each confidence
+level in ``alphas`` (e.g., ``0.95``). With ``return_thresholds=True``, it also
+returns the cutoffs in the units of the objective.
 
-1. Step 1: State the hypothesis
+Let :math:`Q(\theta)` be the parmest objective, the mean over :math:`S`
+experiments, :math:`\hat\theta` the fit, and :math:`p` the number of fitted
+scalar parameters. The cutoff at confidence level :math:`a` is:
 
-    Null hypothesis: :math:`\theta \in \Theta_0` vs. Alternative hypothesis: :math:`\theta \notin \Theta_0`
+* ``SSE`` (unknown common variance, :math:`n` residuals):
+  :math:`Q(\hat\theta)\exp(\chi^2_{p,a}/n)`, which requires
+  :math:`Q(\hat\theta) > 0` and :math:`n > p`.
+* ``SSE_weighted`` (known measurement errors):
+  :math:`Q(\hat\theta) + \chi^2_{p,a}/(2S)`.
+* Custom objectives and the deprecated interface:
+  :math:`Q(\hat\theta)[1 + \chi^2_{p,a}/(S - p)]`, which assumes one
+  residual per experiment.
 
-2. Step 2: Define the test statistic
-
-    The test statistic is the ratio of the maximum likelihood under the full parameter space to that under the
-    constrained space:
-
-    .. math::
-        \lambda_n =
-        \frac{\sup_{\theta \in \Theta} L(\theta; y_1, \dots, y_n)}{
-        \sup_{\theta \in \Theta_0} L(\theta; y_1, \dots, y_n)}
-
-3. Step 3: Define the decision rule
-
-    Reject the null hypothesis if:
-
-    .. math::
-        \lambda_n > c_{\alpha}
-
-    Equivalently, using maximum likelihood estimates:
-
-    .. math::
-        \lambda_n =
-        \frac{L(\hat{\theta}; y_1, \dots, y_n)}{L(\hat{\theta}_0; y_1, \dots, y_n)} > c_{\alpha}
-
-.. note::
-
-    The example code for this method will soon be provided.
+With a nonzero L2 regularization weight, only ``SSE_weighted`` is supported,
+and the region is a posterior region; ``SSE`` would weigh the prior as if :math:`\sigma = 1`.
+The :math:`\chi^2` approximation
+(`Wilks, 1938 <https://doi.org/10.1214/aoms/1177732360>`_) can be poor for
+small samples, weakly identifiable models, or parameters at a bound
+(`Self and Liang, 1987 <https://doi.org/10.1080/01621459.1987.10478472>`_).
 
 Leave-N-Out
 -----------
 
-.. note::
-
-    Detailed descriptions and example code for this method will be added in a future update.
+:meth:`~pyomo.contrib.parmest.parmest.Estimator.theta_est_leaveNout` fits each complement after leaving out ``lNo``
+experiments. :meth:`~pyomo.contrib.parmest.parmest.Estimator.leaveNout_bootstrap_test` fits the held-out experiments and
+checks whether that estimate lies in the bootstrap region of the remaining
+experiments. The two estimates can have different sampling variances, so
+treat the result as a sensitivity check, not a calibrated test. ``seed`` sets
+both the splits and the bootstrap draws.
