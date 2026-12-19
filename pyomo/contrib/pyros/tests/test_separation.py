@@ -29,6 +29,7 @@ from pyomo.contrib.pyros.separation_problem_methods import (
     construct_separation_problem,
     group_ss_ineq_constraints_by_priority,
     SeparationProblemData,
+    initialize_discrete_separation_state_vars,
     initialize_separation,
 )
 from pyomo.contrib.pyros.uncertainty_sets import (
@@ -50,7 +51,9 @@ if not (numpy_available and scipy_available):
 logger = logging.getLogger(__name__)
 
 
-def build_simple_model_data(objective_focus="worst_case", uncertainty_set=None):
+def build_simple_model_data(
+    objective_focus="worst_case", uncertainty_set=None, with_state_var=False
+):
     """
     Build simple model data object for master problem construction.
     """
@@ -64,6 +67,11 @@ def build_simple_model_data(objective_focus="worst_case", uncertainty_set=None):
 
     # this makes x2 nonadjustable
     m.eq_con = Constraint(expr=m.x2 - 1 == 0)
+
+    if with_state_var:
+        # state variable
+        m.y = Var()
+        m.state_eq = Constraint(expr=m.y == m.u + m.u2)
 
     m.obj = Objective(expr=m.x1 + m.x2 / 2 + m.x3 / 3 + m.u + m.u2)
 
@@ -83,7 +91,7 @@ def build_simple_model_data(objective_focus="worst_case", uncertainty_set=None):
     user_var_partitioning = VariablePartitioning(
         first_stage_variables=[m.x1],
         second_stage_variables=[m.x2, m.x3],
-        state_variables=[],
+        state_variables=[m.y] if with_state_var else [],
     )
 
     preprocess_model_data(model_data, user_var_partitioning)
@@ -297,6 +305,36 @@ class TestConstructSeparationProblem(unittest.TestCase):
             ),
         )
 
+    def test_construct_separation_discrete_uncertainty(self):
+        model_data = build_simple_model_data(
+            objective_focus="worst_case",
+            with_state_var=True,
+            uncertainty_set=DiscreteScenarioSet([(0, 0), (1, 0)]),
+        )
+        separation_model = construct_separation_problem(model_data)
+
+        # first-stage vars fixed
+        self.assertTrue(separation_model.user_model.x1.fixed)
+        self.assertTrue(separation_model.user_model.x2.fixed)
+        self.assertTrue(separation_model.user_model.x3.fixed)
+        # decision rule variables fixed
+        self.assertTrue(separation_model.first_stage.decision_rule_vars[0][0].fixed)
+        self.assertTrue(separation_model.first_stage.decision_rule_vars[0][1].fixed)
+        # state vars unfixed
+        self.assertFalse(separation_model.user_model.y.fixed)
+        # uncertain parameters fixed
+        self.assertTrue(separation_model.uncertainty.uncertain_param_var_list[0].fixed)
+        self.assertTrue(separation_model.uncertainty.uncertain_param_var_list[1].fixed)
+        # inequality constraints deactivated
+        # objectives deactivated
+        self.assertTrue(separation_model.uncertainty.uncertain_param_var_list[0].fixed)
+        # dr equations deactivated
+        self.assertFalse(separation_model.second_stage.decision_rule_eqns[0].active)
+        # state equations activated
+        self.assertTrue(
+            separation_model.second_stage.equality_cons["eq_con_state_eq"].active
+        )
+
 
 class TestGroupSecondStageIneqConsByPriority(unittest.TestCase):
     def test_group_ss_ineq_constraints_by_priority(self):
@@ -327,6 +365,8 @@ class TestGroupSecondStageIneqConsByPriority(unittest.TestCase):
                 ss_ineq_cons["epigraph_con"],
             ],
         )
+
+    def test_construct_separation_problem_discrete_uncertainty(self): ...
 
 
 class TestInitializeSeparation(unittest.TestCase):
@@ -573,6 +613,7 @@ class TestInitializeSeparation(unittest.TestCase):
         model_data = build_simple_model_data(
             objective_focus="worst_case",
             uncertainty_set=DiscreteScenarioSet(scenarios=[[0.5, 0], [1, 0.5]]),
+            with_state_var=True,
         )
 
         master_data = MasterProblemData(model_data)
@@ -583,6 +624,7 @@ class TestInitializeSeparation(unittest.TestCase):
         # this results in a violation of the DR equality constraint,
         # which is not logged, since the uncertainty set is discrete
         nom_scenario_blk.user_model.x3.set_value(5 + 1.1e-5)
+        nom_scenario_blk.user_model.y.set_value(0.5)
         nom_scenario_blk.first_stage.decision_rule_vars[0][0].set_value(5)
 
         nom_scenario_blk.first_stage.epigraph_var.set_value(
@@ -612,7 +654,7 @@ class TestInitializeSeparation(unittest.TestCase):
         sep_model.uncertainty.uncertain_param_var_list[1].fix()
 
         with LoggingIntercept(module=__name__, level=logging.DEBUG) as LOG:
-            initialize_separation(
+            initialize_discrete_separation_state_vars(
                 ss_ineq_con_to_maximize=ss_ineq_con_to_maximize,
                 separation_data=separation_data,
                 master_data=master_data,
@@ -620,28 +662,19 @@ class TestInitializeSeparation(unittest.TestCase):
         log_output = LOG.getvalue()
         self.assertFalse(log_output, "DEBUG-level log output should be empty.")
 
-        # first-stage variables added by PyROS
-        self.assertEqual(
-            value(sep_model.first_stage.epigraph_var),
-            value(nom_scenario_blk.first_stage.epigraph_var),
-        )
-        self.assertEqual(
-            value(sep_model.first_stage.decision_rule_vars[0][0]),
-            value(nom_scenario_blk.first_stage.decision_rule_vars[0][0]),
-        )
-        self.assertEqual(
-            value(sep_model.first_stage.decision_rule_vars[0][1]),
-            value(nom_scenario_blk.first_stage.decision_rule_vars[0][1]),
-        )
-        self.assertEqual(
-            value(sep_model.first_stage.decision_rule_vars[0][2]),
-            value(nom_scenario_blk.first_stage.decision_rule_vars[0][2]),
-        )
+        # first-stage variables added by PyROS are not modified
+        self.assertIsNone(sep_model.first_stage.epigraph_var.value)
+        self.assertIsNone(sep_model.first_stage.decision_rule_vars[0][0].value)
+        self.assertEqual(sep_model.first_stage.decision_rule_vars[0][1].value, 0)
+        self.assertEqual(sep_model.first_stage.decision_rule_vars[0][2].value, 0)
+        # first-stage variables and second-stage variables
+        # of original user model are not modified
+        self.assertIsNone(sep_usr_blk.x1.value)
+        self.assertIsNone(sep_usr_blk.x2.value)
+        self.assertIsNone(sep_usr_blk.x3.value)
 
-        # variables of original user model
-        self.assertEqual(value(sep_usr_blk.x1), value(nom_scenario_blk.user_model.x1))
-        self.assertEqual(value(sep_usr_blk.x2), value(nom_scenario_blk.user_model.x2))
-        self.assertEqual(value(sep_usr_blk.x3), value(nom_scenario_blk.user_model.x3))
+        # state variable should have been updated
+        self.assertEqual(sep_usr_blk.y.value, 0.5)
 
         # uncertain parameter variable state should not have been
         # modified by the initialization

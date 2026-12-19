@@ -155,6 +155,20 @@ def construct_separation_problem(model_data):
                 replace_expressions(adjcon.expr, substitution_map=param_id_to_var_map)
             )
 
+    # for discrete uncertainty sets, the separation problems
+    # are solved on a per-scenario basis, so the second-stage
+    # variables are evaluated and fixed beforehand,
+    # using the decision rule expressions
+    if config.uncertainty_set.geometry == Geometry.DISCRETE_SCENARIOS:
+        for (
+            ss_var
+        ) in separation_model.effective_var_partitioning.second_stage_variables:
+            ss_var.fix()
+        for dr_eq in separation_model.second_stage.decision_rule_eqns.values():
+            dr_eq.deactivate()
+        for unc_var in uncertain_param_vars:
+            unc_var.fix()
+
     # second-stage inequality constraint expressions
     # become maximization objectives in the separation problems
     separation_model.second_stage_ineq_con_to_obj_map = ComponentMap()
@@ -855,10 +869,55 @@ def evaluate_ss_ineq_con_violations(
     return (violating_param_realization, scaled_violations, constraint_violated)
 
 
+def initialize_discrete_separation_state_vars(
+    ss_ineq_con_to_maximize, separation_data, master_data
+):
+    """
+    Initialize state variables of the reduced
+    discrete separation problem.
+
+    Parameters
+    ----------
+    ss_ineq_con_to_maximize : ConstraintData
+        Second-stage inequality constraint
+        whose violation is to be maximized
+        for the separation problem of interest.
+    separation_data : SeparationProblemData
+        Separation problem data.
+    master_data : MasterProblemData
+        Master problem data.
+    """
+    master_model = master_data.master_model
+    sep_model = separation_data.separation_model
+
+    def eval_scenario_squared_dist(scenario_idx):
+        """
+        Evaluate squared Euclidean distance of uncertain
+        parameter scenario to scenario in separation model.
+        """
+        master_params = master_model.scenarios[scenario_idx].uncertain_params
+        sep_params = sep_model.uncertainty.uncertain_param_var_list
+        return sum(
+            (master_param.value - sep_param.value) ** 2
+            for master_param, sep_param in zip(master_params, sep_params)
+        )
+
+    worst_master_block_idx = min(
+        master_model.scenarios.keys(), key=eval_scenario_squared_dist
+    )
+    worst_case_master_blk = master_model.scenarios[worst_master_block_idx]
+    for sep_state_var in sep_model.effective_var_partitioning.state_variables:
+        master_var = worst_case_master_blk.find_component(sep_state_var)
+        sep_state_var.set_value(value(master_var, exception=False))
+
+
 def initialize_separation(ss_ineq_con_to_maximize, separation_data, master_data):
     """
     Initialize separation problem variables using the solution
     to the most recent master problem.
+
+    This method should not be used for problems with
+    discrete (scenario-based) uncertainty sets.
 
     Parameters
     ----------
@@ -904,20 +963,17 @@ def initialize_separation(ss_ineq_con_to_maximize, separation_data, master_data)
         master_var = worst_case_master_blk.find_component(sep_var)
         sep_var.set_value(value(master_var, exception=False))
 
-    # for discrete uncertainty sets, the uncertain parameters
-    # have already been addressed
-    if config.uncertainty_set.geometry != Geometry.DISCRETE_SCENARIOS:
-        param_vars = sep_model.uncertainty.uncertain_param_var_list
-        param_values = separation_data.points_added_to_master[worst_master_block_idx]
-        for param_var, val in zip(param_vars, param_values):
-            param_var.set_value(val)
-
-        aux_param_vars = sep_model.uncertainty.auxiliary_var_list
-        aux_param_values = separation_data.auxiliary_values_for_master_points[
-            worst_master_block_idx
-        ]
-        for aux_param_var, aux_val in zip(aux_param_vars, aux_param_values):
-            aux_param_var.set_value(aux_val)
+    # initialize the uncertain parameters
+    param_vars = sep_model.uncertainty.uncertain_param_var_list
+    param_values = separation_data.points_added_to_master[worst_master_block_idx]
+    for param_var, val in zip(param_vars, param_values):
+        param_var.set_value(val)
+    aux_param_vars = sep_model.uncertainty.auxiliary_var_list
+    aux_param_values = separation_data.auxiliary_values_for_master_points[
+        worst_master_block_idx
+    ]
+    for aux_param_var, aux_val in zip(aux_param_vars, aux_param_values):
+        aux_param_var.set_value(aux_val)
 
     # confirm the initial point is feasible for cases where
     # we expect it to be (i.e. non-discrete uncertainty sets).
@@ -927,12 +983,9 @@ def initialize_separation(ss_ineq_con_to_maximize, separation_data, master_data)
         ss_ineq_con_name_repr = get_con_name_repr(
             separation_model=sep_model, con=ss_ineq_con_to_maximize, with_obj_name=True
         )
-        uncertainty_set_is_discrete = (
-            config.uncertainty_set.geometry is Geometry.DISCRETE_SCENARIOS
-        )
         for con in sep_model.component_data_objects(Constraint, active=True):
             lslack, uslack = con.lslack(), con.uslack()
-            if (lslack < -tol or uslack < -tol) and not uncertainty_set_is_discrete:
+            if lslack < -tol or uslack < -tol:
                 config.progress_logger.debug(
                     f"Initial point for separation of second-stage ineq constraint "
                     f"{ss_ineq_con_name_repr} violates the model constraint "
@@ -1006,7 +1059,14 @@ def solver_call_separation(
     separation_model = separation_data.separation_model
     objectives_map = separation_data.separation_model.second_stage_ineq_con_to_obj_map
     separation_obj = objectives_map[ss_ineq_con_to_maximize]
-    initialize_separation(ss_ineq_con_to_maximize, separation_data, master_data)
+
+    if config.uncertainty_set.geometry == Geometry.DISCRETE_SCENARIOS:
+        initialize_discrete_separation_state_vars(
+            ss_ineq_con_to_maximize, separation_data, master_data
+        )
+    else:
+        initialize_separation(ss_ineq_con_to_maximize, separation_data, master_data)
+
     separation_obj.activate()
 
     # get name (index) of constraint for loggers
@@ -1234,8 +1294,14 @@ def discrete_solve(
             f" ({idx + 1} of {len(scenario_idxs_to_separate)} total)"
         )
 
+        # use the decision rules to compute the second-stage variables
+        for ss_var in second_stage_vars:
+            ss_var.set_value(
+                value(get_dr_expression(separation_data.separation_model, ss_var))
+            )
+
         if separation_data.separation_model.effective_var_partitioning.state_variables:
-            # solve separation problem
+            # solve for the state variables
             solve_call_results = solver_call_separation(
                 separation_data=separation_data,
                 master_data=master_data,
@@ -1250,12 +1316,6 @@ def discrete_solve(
             # or state variables, this also protects against
             # subsolvers that do not allow models with zero
             # unfixed variables
-
-            # use the decision rules to compute the second-stage variables
-            for ss_var in second_stage_vars:
-                ss_var.set_value(
-                    value(get_dr_expression(separation_data.separation_model, ss_var))
-                )
 
             # scenario simulation is 'solved'; finalize the results
             violating_param_realization, scaled_violations, found_violation = (

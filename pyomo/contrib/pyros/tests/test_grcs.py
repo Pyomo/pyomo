@@ -561,6 +561,43 @@ class TestPyROSSolveDiscreteSet(unittest.TestCase):
         self.assertAlmostEqual(m.y.value, 2)
         self.assertAlmostEqual(res.final_objective_value, 4)
 
+    @unittest.skipUnless(ipopt_available, "IPOPT is not available.")
+    def test_two_stg_discrete_set_state_var_obj(self):
+        m = ConcreteModel()
+        m.q = Param(initialize=1, mutable=True)
+        m.x = Var(bounds=(0, 1))
+        m.z = Var(bounds=(0, None))
+        m.y = Var()
+        m.z_eq = Constraint(expr=m.z == m.q + m.q**2)
+        m.eq = Constraint(expr=m.y == m.x + m.z + m.q)
+        m.obj = Objective(expr=m.x + m.y)
+        res = SolverFactory("pyros").solve(
+            model=m,
+            first_stage_variables=m.x,
+            second_stage_variables=m.z,
+            uncertain_params=m.q,
+            uncertainty_set=DiscreteScenarioSet([[1], [2], [3]]),
+            # since there are no effective second-stage
+            # or state variables, the separation model will
+            # not be solved with a subsolver.
+            # if the subsolver were called on the separation model,
+            # then an exception would have been encountered, since
+            # IPOPT doesn't allow models with zero unfixed variables
+            local_solver="ipopt",
+            global_solver="ipopt",
+            decision_rule_order=2,
+            solve_master_globally=True,
+            objective_focus=ObjectiveType.worst_case,
+        )
+        self.assertEqual(
+            res.pyros_termination_condition, pyrosTerminationCondition.robust_optimal
+        )
+        self.assertEqual(res.iterations, 2)
+        self.assertAlmostEqual(m.x.value, 0)
+        self.assertAlmostEqual(m.z.value, 12)
+        self.assertAlmostEqual(m.y.value, 15)
+        self.assertAlmostEqual(res.final_objective_value, 15)
+
 
 @unittest.skipUnless(ipopt_available, "IPOPT is not available.")
 class TestPyROSSolveCartesianProductSet(unittest.TestCase):
