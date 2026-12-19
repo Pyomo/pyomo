@@ -68,6 +68,10 @@ from pyomo.contrib.sensitivity_toolbox.sens import get_dsdp
 
 import pyomo.contrib.parmest.utils as utils
 import pyomo.contrib.parmest.graphics as graphics
+from pyomo.contrib.parmest.utils.model_utils import (
+    get_meas_error_covariance_matrix_inv,
+    expanded_unknown_parameters,
+)
 from pyomo.dae import ContinuousSet
 
 from pyomo.common.deprecation import deprecated
@@ -85,7 +89,10 @@ logger = logging.getLogger(__name__)
 def SSE(model):
     """
     Returns an expression that is used to compute the sum of squared errors
-    ('SSE') objective, assuming Gaussian i.i.d. errors
+    ('SSE') objective, assuming Gaussian i.i.d. errors (i.e., the measurements
+    are assumed to be independent with equal variance or standard deviation)
+    For correlated measurement errors with non-constant variance,
+    the 'SSE_weighted' objective should be used
 
     Parameters
     ----------
@@ -105,8 +112,12 @@ def SSE(model):
 def SSE_weighted(model):
     """
     Returns an expression that is used to compute the 'SSE_weighted' objective,
-    assuming Gaussian i.i.d. errors, with measurement error standard deviation
-    defined in the annotated Pyomo model
+    assuming Gaussian correlated or i.i.d. errors, with the standard deviation
+    or covariance of the measurement errors defined in the annotated Pyomo model
+
+    This objective function is applicable to both homoscedastic
+    (constant-variance) and heteroscedastic (non-constant-variance, e.g.,
+    proportional-error) measurement-error models
 
     Parameters
     ----------
@@ -124,26 +135,34 @@ def SSE_weighted(model):
             'objective.'
         )
 
-    # check if all the values of the measurement error standard deviation
+    # check if all the values of the measurement-error standard deviation
     # have been supplied
-    all_known_errors = all(
-        model.measurement_error[y_hat] is not None for y_hat in model.experiment_outputs
-    )
+    try:
+        all_known_errors = all(
+            model.measurement_error[y_hat] is not None
+            for y_hat in model.experiment_outputs
+        )
+    except KeyError:
+        raise KeyError(
+            'One or more experiment outputs are not defined in the '
+            '"measurement_error" attribute. All the variables defined '
+            'in "experiment_outputs" must be defined as keys in '
+            '"measurement_error".'
+        )
 
     if all_known_errors:
+        # calculate the residuals between the model predictions and data
+        prediction_resid = np.array(
+            [y - y_hat for y_hat, y in model.experiment_outputs.items()]
+        ).reshape(1, -1)
+
+        # get the inverse of the measurement-error covariance matrix
+        Sigma_y_inv = get_meas_error_covariance_matrix_inv(model)
+
         # calculate the weighted SSE between the prediction
         # and observation of the measured variables
-        try:
-            expr = (1 / 2) * sum(
-                ((y - y_hat) / model.measurement_error[y_hat]) ** 2
-                for y_hat, y in model.experiment_outputs.items()
-            )
-            return expr
-        except ZeroDivisionError:
-            raise ValueError(
-                'Division by zero encountered in the "SSE_weighted" objective. '
-                'One or more values of the measurement error are zero.'
-            )
+        expr = (1 / 2) * prediction_resid @ Sigma_y_inv @ prediction_resid.T
+        return expr[0, 0]
     else:
         raise ValueError(
             'One or more values are missing from "measurement_error". All values of '
@@ -186,42 +205,29 @@ def _validate_prior_FIM(prior_FIM, require_psd=True):
             raise ValueError("prior_FIM must be positive semi-definite.")
 
 
-def _expanded_unknown_parameter_info(model):
+def _calculate_L2_penalty(
+    model, prior_FIM, theta_ref=None, regularization_weight=1.0, obj_function=SSE
+):
     """
-    Return scalar unknown parameter components, names, and ComponentUIDs.
-
-    The unknown_parameters suffix may contain either scalar ComponentData
-    objects or indexed components. Indexed components are expanded to their
-    scalar data objects.
-    """
-    theta_components = []
-
-    for c in model.unknown_parameters:
-        if c.is_indexed():
-            theta_components.extend(c.values())
-        else:
-            theta_components.append(c)
-
-    theta_names = tuple(c.name for c in theta_components)
-    theta_cuids = tuple(pyo.ComponentUID(c) for c in theta_components)
-
-    return theta_components, theta_names, theta_cuids
-
-
-def _calculate_L2_penalty(model, prior_FIM, theta_ref=None):
-    """
-    Calculates (theta - theta_ref)^T * prior_FIM * (theta - theta_ref)
+    Calculates regularization_weight*(theta - theta_ref)^T * prior_FIM * (theta - theta_ref)
     using label-based alignment for safety and subsets for efficiency.
 
     Parameters
     ----------
-    model : ConcreteModel
-        Annotated Pyomo model
+    model : ConcreteModel or Block
+        Annotated Pyomo model, or a scenario block holding one
     prior_FIM : pd.DataFrame
         Prior Fisher Information Matrix from previous experimental design
     theta_ref: dict, optional
         Reference parameter values used in regularization.
         If None, defaults to the current parameter values in the model.
+    regularization_weight: float, optional
+        Weighting factor for the regularization term. Default is 1.0.
+    obj_function: callable, optional
+        Objective function the penalty is added to. For `SSE` and
+        `SSE_weighted`, which include a 1/2, the penalty is halved too.
+        Default is `SSE`.
+
     Returns
     -------
     expr : Pyomo expression
@@ -229,9 +235,14 @@ def _calculate_L2_penalty(model, prior_FIM, theta_ref=None):
     """
     _validate_prior_FIM(prior_FIM, require_psd=True)
 
-    # Get current model parameters
-    theta_components, current_param_names, _ = _expanded_unknown_parameter_info(model)
-    param_map = {p.name: p for p in theta_components}
+    # Get current model parameters, named relative to model so that a
+    # scenario block matches the prior_FIM labels
+    param_data_objects, _, _ = expanded_unknown_parameters(model)
+    param_map = {
+        p.getname(fully_qualified=True, relative_to=model): p
+        for p in param_data_objects
+    }
+    current_param_names = list(param_map)
 
     # Confirm all matching parameters in both prior_FIM index and columns
     common_params = [p for p in current_param_names if p in prior_FIM.columns]
@@ -284,7 +295,14 @@ def _calculate_L2_penalty(model, prior_FIM, theta_ref=None):
 
     # Compute the quadratic form: delta^T * FIM * delta
     l2_term = delta_params.T @ sub_FIM.values @ delta_params
-    return l2_term
+
+    if obj_function is SSE or obj_function is SSE_weighted:
+        # the built-in objectives include a 1/2 in front of the sum of squared
+        # errors to cancel out the 2 in the gradient, so we apply the same factor
+        # to the regularization term for consistency
+        l2_term *= 0.5
+
+    return regularization_weight * l2_term
 
 
 def L2_regularized_objective(
@@ -314,22 +332,9 @@ def L2_regularized_objective(
         Expression representing the L2-regularized objective
     """
 
-    # Calculate the L2 penalty term
-    l2_term = _calculate_L2_penalty(model, prior_FIM, theta_ref)
-
-    # Combine with objective
-    object_expr = obj_function(model)
-
-    if obj_function is SSE or obj_function is SSE_weighted:
-        # the built-in objectives include a 1/2 in front of the sum of squared
-        # errors to cancel out the 2 in the gradient, so we apply the same factor
-        # to the regularization term for consistency
-        l2_term *= 0.5
-
-    # Calculate the regularized objective
-    l2reg_objective = object_expr + (regularization_weight * l2_term)
-
-    return l2reg_objective
+    return obj_function(model) + _calculate_L2_penalty(
+        model, prior_FIM, theta_ref, regularization_weight, obj_function
+    )
 
 
 def _check_model_labels(model):
@@ -571,8 +576,11 @@ def _compute_jacobian(experiment, theta_vals, step, solver, tee, solver_options)
     # grab the model
     model = _get_labeled_model(experiment)
 
+    # get the parameter data objects
+    param_data_objects, _, _ = expanded_unknown_parameters(model)
+
     # fix the value of the unknown parameters to the estimated values
-    for param in model.unknown_parameters:
+    for param in param_data_objects:
         param.fix(theta_vals[param.name])
 
     # re-solve the model with the estimated parameters
@@ -586,7 +594,7 @@ def _compute_jacobian(experiment, theta_vals, step, solver, tee, solver_options)
     assert_optimal_termination(results)
 
     # get the estimated parameter values
-    param_values = [p.value for p in model.unknown_parameters]
+    param_values = [p.value for p in param_data_objects]
 
     # get the number of parameters and measured variables
     n_params = len(param_values)
@@ -595,7 +603,7 @@ def _compute_jacobian(experiment, theta_vals, step, solver, tee, solver_options)
     # compute the sensitivity of the measured variables w.r.t the parameters
     J = np.zeros((n_outputs, n_params))
 
-    for i, param in enumerate(model.unknown_parameters):
+    for i, param in enumerate(param_data_objects):
         # store original value of the parameter
         orig_value = param_values[i]
 
@@ -808,36 +816,11 @@ def _finite_difference_FIM(
     # grab the model
     model = _get_labeled_model(experiment)
 
-    # extract the measured variables and measurement errors
-    y_hat_list = [y_hat for y_hat, y in model.experiment_outputs.items()]
+    # get the inverse of the measurement-error covariance matrix
+    Sigma_y_inv = get_meas_error_covariance_matrix_inv(model, estimated_var)
 
-    # check if the model has a 'measurement_error' attribute and
-    # the measurement error standard deviation has been supplied
-    all_known_errors = all(
-        model.measurement_error[y_hat] is not None for y_hat in model.experiment_outputs
-    )
-
-    if hasattr(model, "measurement_error") and all_known_errors:
-        error_list = [
-            model.measurement_error[y_hat] for y_hat in model.experiment_outputs
-        ]
-
-        # check if the dimension of error_list is the same with that of y_hat_list
-        if len(error_list) != len(y_hat_list):
-            raise ValueError(
-                "Experiment outputs and measurement errors are not the same length."
-            )
-
-        # compute the matrix of the inverse of the measurement error variance
-        # the following assumes independent and identically distributed
-        # measurement errors
-        W = np.diag([1 / (err**2) for err in error_list])
-
-        # calculate the FIM using the formula in our future paper
-        # Lilonfe et al. (2025)
-        FIM = J.T @ W @ J
-    else:
-        FIM = (1 / estimated_var) * (J.T @ J)
+    # compute the FIM
+    FIM = J.T @ Sigma_y_inv @ J
 
     return FIM
 
@@ -895,8 +878,11 @@ def _kaug_FIM(
     # add the built-in objective function selected by the user
     model.objective = pyo.Objective(expr=obj_function, sense=pyo.minimize)
 
+    # get the parameter data objects
+    param_data_objects, _, _ = expanded_unknown_parameters(model)
+
     # fix the parameter values to the estimated values
-    for param in model.unknown_parameters:
+    for param in param_data_objects:
         param.fix(theta_vals[param.name])
 
     solver = pyo.SolverFactory(solver)
@@ -907,7 +893,7 @@ def _kaug_FIM(
     assert_optimal_termination(results)
 
     # Probe the solved model for dsdp results (sensitivities s.t. parameters)
-    params_dict = {k.name: v for k, v in model.unknown_parameters.items()}
+    params_dict = {k.name: theta_vals[k.name] for k in param_data_objects}
     params_names = list(params_dict.keys())
 
     dsdp_re, col = get_dsdp(model, params_names, params_dict, tee=tee)
@@ -941,7 +927,7 @@ def _kaug_FIM(
     jac = [[] for _ in params_names]
 
     for d in range(len(dsdp_extract)):
-        for k, v in model.unknown_parameters.items():
+        for k in param_data_objects:
             p = params_names.index(k.name)  # Index of parameter in np array
             sensi = dsdp_extract[d][p]
             jac[p].append(sensi)
@@ -949,24 +935,11 @@ def _kaug_FIM(
     # record kaug jacobian
     kaug_jac = np.array(jac).T
 
-    # compute FIM
-    # compute the matrix of the inverse of the measurement error variance
-    # the following assumes independent and identically distributed
-    # measurement errors
-    W = np.zeros((len(model.measurement_error), len(model.measurement_error)))
-    all_known_errors = all(
-        model.measurement_error[y_hat] is not None for y_hat in model.experiment_outputs
-    )
+    # get the inverse of the measurement-error covariance matrix
+    Sigma_y_inv = get_meas_error_covariance_matrix_inv(model, estimated_var)
 
-    count = 0
-    for k, v in model.measurement_error.items():
-        if all_known_errors:
-            W[count, count] = 1 / (v**2)
-        else:
-            W[count, count] = 1 / estimated_var
-        count += 1
-
-    FIM = kaug_jac.T @ W @ kaug_jac
+    # compute the FIM
+    FIM = kaug_jac.T @ Sigma_y_inv @ kaug_jac
 
     return FIM
 
@@ -993,7 +966,7 @@ def _expand_prior_FIM(experiment, prior_FIM):
     model = _get_labeled_model(experiment)
 
     # Extract parameter names from the Pyomo model
-    _, param_names, _ = _expanded_unknown_parameter_info(model)
+    _, param_names, _ = expanded_unknown_parameters(model)
 
     # 1. Expand Prior FIM
     # We reindex to match param_names. Parameters not in prior_FIM
@@ -1043,6 +1016,14 @@ class Estimator:
     regularization_weight: float, optional
         Weighting factor for the regularization term. Used with
         ``regularization="L2"``. Default is 1.0.
+        The regularization term is added once, not once per experiment.
+        (Earlier versions added it once per experiment, so with more than
+        one experiment, estimates, objective values and covariances change.)
+        The objective returned by ``theta_est`` is
+        (data term + regularization term) / number of experiments.
+        With ``obj_function="SSE"``, the penalty is weighed against unscaled
+        residuals (as if sigma = 1) and a warning is logged; use
+        ``"SSE_weighted"`` with measurement errors.
     """
 
     # The singledispatchmethod decorator is used here as a deprecation
@@ -1153,6 +1134,16 @@ class Estimator:
             self.theta_ref = theta_ref
             self.regularization_weight = regularization_weight
 
+            if self.obj_function == ObjectiveType.SSE and regularization_weight > 0:
+                logger.warning(
+                    "Estimator: with obj_function='SSE' and regularization='L2', "
+                    "SSE weighs the prior as if sigma = 1, so the estimate and "
+                    "cov_est use different priors, and the cov_est methods can "
+                    "disagree ('reduced_hessian' also estimates sigma^2 from an "
+                    "objective that includes the prior). Use obj_function="
+                    "'SSE_weighted' with measurement errors."
+                )
+
         else:
             raise ValueError(
                 f"Unsupported regularization option: {self.regularization}. "
@@ -1167,7 +1158,7 @@ class Estimator:
         theta_names = []
         for experiment in self.exp_list:
             model = _get_labeled_model(experiment)
-            _, expanded_theta_names, _ = _expanded_unknown_parameter_info(model)
+            _, expanded_theta_names, _ = expanded_unknown_parameters(model)
             theta_names.extend(expanded_theta_names)
         # Utilize list(dict.fromkeys(theta_names)) to preserve parameter
         # order compared with list(set(theta_names)), which had
@@ -1257,7 +1248,7 @@ class Estimator:
         ComponentUIDs are intended for locating equivalent theta components on
         cloned/transferred models.
         """
-        _, theta_names, theta_cuids = _expanded_unknown_parameter_info(model)
+        _, theta_names, theta_cuids = expanded_unknown_parameters(model)
         return theta_names, theta_cuids
 
     def _create_parmest_model(self, experiment_number):
@@ -1305,24 +1296,9 @@ class Estimator:
                 self.covariance_objective = None
                 base_objective = self.obj_function
 
-            if self.regularization is None:
-                second_stage_rule = base_objective
-            elif self.regularization == RegularizationType.L2:
-                second_stage_rule = lambda m: L2_regularized_objective(
-                    m,
-                    prior_FIM=self.prior_FIM,
-                    theta_ref=self.theta_ref,
-                    regularization_weight=self.regularization_weight,
-                    obj_function=base_objective,
-                )
-            else:
-                raise ValueError(
-                    f"Unsupported regularization option: {self.regularization}. "
-                    f"Choose from {[e.value for e in RegularizationType]}."
-                )
-
+            # data term only; the prior is added once in _create_scenario_blocks
             model.FirstStageCost = pyo.Expression(expr=0)
-            model.SecondStageCost = pyo.Expression(rule=second_stage_rule)
+            model.SecondStageCost = pyo.Expression(rule=base_objective)
 
             def TotalCost_rule(model):
                 return model.FirstStageCost + model.SecondStageCost
@@ -1428,6 +1404,23 @@ class Estimator:
             parmest_model = self._create_parmest_model(experiment_number)
             model.exp_scenarios[i].transfer_attributes_from(parmest_model)
 
+        # The prior is added once, on the theta of the first scenario, which the
+        # link constraints below tie to the parent theta. It is built before theta
+        # is set to theta_vals, so theta_ref=None uses the initialized values.
+        if self.regularization is None:
+            l2_penalty = 0
+        elif self.obj_function is None:
+            raise ValueError("obj_function must be provided when regularization='L2'.")
+        else:
+            l2_penalty = _calculate_L2_penalty(
+                model.exp_scenarios[0],
+                prior_FIM=self.prior_FIM,
+                theta_ref=self.theta_ref,
+                regularization_weight=self.regularization_weight,
+                obj_function=self.covariance_objective,
+            )
+        model.parmest_L2_penalty = pyo.Expression(expr=l2_penalty)
+
         model.theta_link_constraints = pyo.ConstraintList()
 
         # Link scenario-local theta variables to the parent/global EF theta vars.
@@ -1466,8 +1459,8 @@ class Estimator:
                     block.Total_Cost_Objective.expr
                     for block in m.exp_scenarios.values()
                 )
-                / self.obj_probability_constant
-            )
+                + m.parmest_L2_penalty
+            ) / self.obj_probability_constant
 
         model.Obj = pyo.Objective(rule=total_obj, sense=pyo.minimize)
 
@@ -1693,13 +1686,12 @@ class Estimator:
             for experiment in self.exp_list:
                 model = _get_labeled_model(experiment)
 
+                # get the parameter data objects
+                param_data_objects, _, _ = expanded_unknown_parameters(model)
+
                 # fix the value of the unknown parameters to the estimated values
-                for param in model.unknown_parameters:
-                    if param.is_indexed():
-                        for idx in param:
-                            param[idx].fix(self.estimated_theta[param[idx].name])
-                    else:
-                        param.fix(self.estimated_theta[param.name])
+                for param in param_data_objects:
+                    param.fix(self.estimated_theta[param.name])
 
                 # re-solve the model with the estimated parameters
                 results = pyo.SolverFactory(solver).solve(model, tee=self.tee)
@@ -1758,10 +1750,18 @@ class Estimator:
             # check if the user defined the 'measurement_error' attribute
             if hasattr(ref_model, "measurement_error"):
                 # get the measurement errors
-                meas_error = [
-                    ref_model.measurement_error[y_hat]
-                    for y_hat, y in ref_model.experiment_outputs.items()
-                ]
+                try:
+                    meas_error = [
+                        ref_model.measurement_error[y_hat]
+                        for y_hat in ref_model.experiment_outputs
+                    ]
+                except KeyError:
+                    raise KeyError(
+                        'One or more experiment outputs are not defined in the '
+                        '"measurement_error" attribute. All the variables defined '
+                        'in "experiment_outputs" must be defined as keys in '
+                        '"measurement_error".'
+                    )
 
                 # check if the user supplied the values of the measurement errors
                 if all(item is None for item in meas_error):
@@ -1777,26 +1777,23 @@ class Estimator:
                     )
 
                     if cov_method == CovarianceMethod.reduced_hessian:
-                        # in the "reduced_hessian" method, use the objective value
-                        # to calculate the measurement error variance because this
-                        # method scales the objective function by a probability constant
-                        # when computing the inverse of the reduced hessian
-                        # (the 1/2 in SSE cancels between the objective value
-                        # and the inverse of the reduced hessian)
-                        measurement_var = self.obj_value / (
-                            n - l
-                        )  # estimate of the measurement error variance
-                        cov = (
-                            2 * measurement_var * self.inv_red_hes
-                        )  # covariance matrix
+                        # in the "reduced_hessian" method, we only use the objective value
+                        # to calculate the variance of the measurement error because the
+                        # probability constant used to scale the objective function cancels out
+                        # when computing the covariance matrix from the hessian
+                        # the 2 in the formula comes from using 1/2 in the SSE function
+                        measurement_var = (
+                            2 * self.obj_value / (n - l)
+                        )  # estimate of the constant measurement error variance
+                        cov = measurement_var * self.inv_red_hes  # covariance matrix
                         cov = pd.DataFrame(
                             cov,
                             index=self.estimated_theta.keys(),
                             columns=self.estimated_theta.keys(),
                         )
                     else:
-                        # SSE includes a 1/2, so the sum of squared residuals
-                        # is 2 * sse
+                        # SSE includes a 1/2
+                        # the constant variance of the measurement errors will include a 2
                         measurement_var = (2 * sse) / (
                             n - l
                         )  # estimate of the measurement error variance
@@ -1814,11 +1811,21 @@ class Estimator:
                             solver_options=self.solver_options,
                         )
                 elif all(item is not None for item in meas_error):
+                    if any(item != meas_error[0] for item in meas_error[1:]):
+                        raise RuntimeError(
+                            "The 'SSE' objective can be used to compute the covariance matrix "
+                            "only when all measurements have equal variance (or standard "
+                            "deviation). For measurements with unequal variances, use the "
+                            "'SSE_weighted' objective."
+                        )
+
                     if cov_method == CovarianceMethod.reduced_hessian:
                         # in the "reduced_hessian" method, the measurement error
                         # variance must be scaled by the probability constant that
                         # was applied to the objective function when computing
                         # the inverse of the reduced hessian.
+                        # the first value of the measurement errors is used because the
+                        # 'SSE' objective is applied to constant measurement-error systems
                         cov = (
                             meas_error[0] ** 2 / self.obj_probability_constant
                         ) * self.inv_red_hes
