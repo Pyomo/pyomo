@@ -1684,6 +1684,80 @@ G0 2	#obj
             )
         )
 
+    def test_presolve_cancellation_roundoff(self):
+        # Substituting w := 0.1*x into c2 gives an x coefficient of
+        # -0.3 + 3*0.1 = 5.55e-17 (round-off).  That must be treated
+        # as 0: otherwise y := -5.55e-17*x is substituted and the
+        # bounds y >= 0, x >= 0 "fix" x := 0 without removing a row.
+        m = ConcreteModel()
+        m.x = Var(bounds=(0, None), initialize=1)
+        m.y = Var(bounds=(0, None), initialize=1)
+        m.w = Var(initialize=1)
+        m.z = Var(initialize=1)
+        m.c1 = Constraint(expr=m.w == 0.1 * m.x)
+        m.c2 = Constraint(expr=m.y == 0.3 * m.x - 3 * m.w)
+        m.c3 = Constraint(expr=m.x * m.z == 1)
+        m.c4 = Constraint(expr=m.z**2 + m.y == 4)
+        self.assertNotEqual(0.3 - 3 * 0.1, 0)
+
+        OUT = io.StringIO()
+        with LoggingIntercept() as LOG:
+            nlinfo = nl_writer.NLWriter().write(m, OUT, linear_presolve=True)
+        self.assertEqual(LOG.getvalue(), "")
+
+        self.assertEqual(nlinfo.variables, [m.x, m.z])
+        self.assertEqual(nlinfo.constraints, [m.c3, m.c4])
+        self.assertEqual(nlinfo.eliminated_vars[0], (m.y, 0))
+        self.assertIs(nlinfo.eliminated_vars[1][0], m.w)
+        self.assertExpressionsEqual(
+            nlinfo.eliminated_vars[1][1], LinearExpression([0.1 * m.x])
+        )
+
+        # presolve_cancellation_rtol=0 only drops exact zeros: the
+        # round-off coefficient survives and x is fixed by its bounds
+        OUT = io.StringIO()
+        nlinfo = nl_writer.NLWriter().write(
+            m, OUT, linear_presolve=True, presolve_cancellation_rtol=0
+        )
+        self.assertEqual(nlinfo.variables, [m.z])
+        self.assertEqual(nlinfo.constraints, [m.c3, m.c4])
+
+    def test_presolve_initial_value(self):
+        # presolve substitutes y := 28*x; the initial value of x is the
+        # average of x and y/28 only when they are comparable
+        m = ConcreteModel()
+        m.x = Var()
+        m.y = Var()
+        m.c1 = Constraint(expr=m.y == 28 * m.x)
+        m.c2 = Constraint(expr=m.x**2 + m.y == 1)
+
+        def x_init(x0, y0, **options):
+            m.x.set_value(x0)
+            m.y.set_value(y0)
+            OUT = io.StringIO()
+            nlinfo = nl_writer.NLWriter().write(m, OUT, linear_presolve=True, **options)
+            self.assertEqual(nlinfo.variables, [m.x])
+            lines = OUT.getvalue().splitlines()
+            idx = next(i for i, l in enumerate(lines) if l.startswith('x1'))
+            return float(lines[idx + 1].split()[1])
+
+        # comparable: average of 1 and 56/28 = 2
+        self.assertEqual(x_init(1, 56), 1.5)
+        # y/28 is ~120x larger (e.g., y at a default value): keep x
+        self.assertEqual(x_init(0.0003, 1), 0.0003)
+        # opposite signs: keep x
+        self.assertEqual(x_init(1, -56), 1)
+        # x not initialized: use y/28
+        self.assertEqual(x_init(None, 56), 2)
+
+        # presolve_init_average_ratio=inf: always average
+        inf_ratio = {'presolve_init_average_ratio': float('inf')}
+        self.assertAlmostEqual(x_init(0.0003, 1, **inf_ratio), 0.018007142857142857)
+        self.assertEqual(x_init(1, -56, **inf_ratio), -0.5)
+        # presolve_init_average_ratio=1: keep x unless the values are equal
+        self.assertEqual(x_init(1, 56, presolve_init_average_ratio=1), 1)
+        self.assertEqual(x_init(2, 56, presolve_init_average_ratio=1), 2)
+
     def test_presolve_zero_coef(self):
         m = ConcreteModel()
         m.x = Var()

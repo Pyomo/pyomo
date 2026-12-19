@@ -281,6 +281,8 @@ solver's ``writer_config`` configuration option (see the
    column_order: null
    export_defined_variables: true
    linear_presolve: true
+   presolve_cancellation_rtol: 4.440892098500626e-16
+   presolve_init_average_ratio: 10.0
 
 Note that, by default, both ``linear_presolve`` and ``scale_model`` are enabled.
 Users can manipulate ``linear_presolve`` and ``scale_model`` to their preferred
