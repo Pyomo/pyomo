@@ -366,8 +366,6 @@ class TestGroupSecondStageIneqConsByPriority(unittest.TestCase):
             ],
         )
 
-    def test_construct_separation_problem_discrete_uncertainty(self): ...
-
 
 class TestInitializeSeparation(unittest.TestCase):
     """
