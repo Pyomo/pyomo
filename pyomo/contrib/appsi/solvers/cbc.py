@@ -31,6 +31,7 @@ from pyomo.core.base.param import ParamData
 from pyomo.core.base.objective import ObjectiveData
 from pyomo.common.timing import HierarchicalTimer
 from pyomo.common.tee import TeeStream
+import re
 import sys
 from typing import Dict
 from pyomo.common.config import ConfigValue, NonNegativeInt
@@ -39,6 +40,51 @@ from pyomo.contrib.appsi.cmodel import cmodel_available
 from pyomo.core.staleflag import StaleFlagManager
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_version(output):
+    """
+    Extract the CBC version from the output of `cbc -stop`.
+
+    Lines starting with "version" or "CBC" are treated as header lines. If a
+    header line contains a development keyword ("trunk" or "devel", case
+    insensitive), a tuple of infinities is returned; since most version
+    checks compare against a release version, a development build should
+    always be treated as newer than any release. Otherwise, the header lines
+    are checked for major.minor.patch substrings. If one is found, this yields
+    the three-tuple return value. If more than one is found, a ValueError is
+    raised. If no version substring can be identified, a warning is logged and
+    (0, 0, 0) is returned.
+    """
+    header_lines = [
+        line
+        for line in output.splitlines()
+        if re.match(r'version|cbc', line, re.IGNORECASE)
+    ]
+    best_version_fit = (0, 0, 0)
+    for line in header_lines:
+        if re.search(r'trunk|devel', line, re.IGNORECASE):
+            best_version_fit = (float('inf'),) * 3
+            logger.warning(
+                "Version check found `trunk` or `devel` for CBC. "
+                "Assuming development build newer than any release."
+            )
+            return best_version_fit
+        else:
+            m = re.search(r'(\d+)\.(\d+)\.(\d+)', line)
+            if m is not None:
+                if best_version_fit != (0, 0, 0):
+                    raise ValueError(
+                        f"More than one version number found for CBC: "
+                        f"`{best_version_fit}` and "
+                        f"`{tuple(int(i) for i in m.groups())}`."
+                    )
+                else:
+                    best_version_fit = tuple(int(i) for i in m.groups())
+                    logger.debug(f"Identified CBC version: {best_version_fit}")
+    if best_version_fit == (0, 0, 0):
+        logger.warning("Could not identify the CBC version from `cbc -stop` output.")
+    return best_version_fit
 
 
 class CbcConfig(SolverConfig):
@@ -97,11 +143,7 @@ class Cbc(PersistentSolver):
             stderr=subprocess.STDOUT,
             universal_newlines=True,
         )
-        version = results.stdout.splitlines()[1]
-        version = version.split(':')[1]
-        version = version.strip()
-        version = tuple(int(i) for i in version.split('.'))
-        return version
+        return _extract_version(results.stdout)
 
     def lp_filename(self):
         if self._filename is None:
