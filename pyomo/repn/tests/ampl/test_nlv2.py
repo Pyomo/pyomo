@@ -1713,6 +1713,15 @@ G0 2	#obj
             nlinfo.eliminated_vars[1][1], LinearExpression([0.1 * m.x])
         )
 
+        # presolve_cancellation_rtol=0 only drops exact zeros: the
+        # round-off coefficient survives and x is fixed by its bounds
+        OUT = io.StringIO()
+        nlinfo = nl_writer.NLWriter().write(
+            m, OUT, linear_presolve=True, presolve_cancellation_rtol=0
+        )
+        self.assertEqual(nlinfo.variables, [m.z])
+        self.assertEqual(nlinfo.constraints, [m.c3, m.c4])
+
     def test_presolve_initial_value(self):
         # presolve substitutes y := 28*x; the initial value of x is the
         # average of x and y/28 only when they are comparable
@@ -1722,11 +1731,11 @@ G0 2	#obj
         m.c1 = Constraint(expr=m.y == 28 * m.x)
         m.c2 = Constraint(expr=m.x**2 + m.y == 1)
 
-        def x_init(x0, y0):
+        def x_init(x0, y0, **options):
             m.x.set_value(x0)
             m.y.set_value(y0)
             OUT = io.StringIO()
-            nlinfo = nl_writer.NLWriter().write(m, OUT, linear_presolve=True)
+            nlinfo = nl_writer.NLWriter().write(m, OUT, linear_presolve=True, **options)
             self.assertEqual(nlinfo.variables, [m.x])
             lines = OUT.getvalue().splitlines()
             idx = next(i for i, l in enumerate(lines) if l.startswith('x1'))
@@ -1740,6 +1749,14 @@ G0 2	#obj
         self.assertEqual(x_init(1, -56), 1)
         # x not initialized: use y/28
         self.assertEqual(x_init(None, 56), 2)
+
+        # presolve_init_average_ratio=inf: always average
+        inf_ratio = {'presolve_init_average_ratio': float('inf')}
+        self.assertAlmostEqual(x_init(0.0003, 1, **inf_ratio), 0.018007142857142857)
+        self.assertEqual(x_init(1, -56, **inf_ratio), -0.5)
+        # presolve_init_average_ratio=1: keep x unless the values are equal
+        self.assertEqual(x_init(1, 56, presolve_init_average_ratio=1), 1)
+        self.assertEqual(x_init(2, 56, presolve_init_average_ratio=1), 2)
 
     def test_presolve_zero_coef(self):
         m = ConcreteModel()

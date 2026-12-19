@@ -9,6 +9,7 @@
 
 import logging
 import os
+import sys
 from collections import defaultdict, namedtuple
 from contextlib import nullcontext
 from itertools import filterfalse, product
@@ -16,7 +17,14 @@ from math import log10 as _log10
 from operator import itemgetter, attrgetter
 
 from pyomo.common.collections import ComponentMap, ComponentSet
-from pyomo.common.config import ConfigDict, ConfigValue, InEnum, document_class_CONFIG
+from pyomo.common.config import (
+    ConfigDict,
+    ConfigValue,
+    InEnum,
+    NonNegativeFloat,
+    PositiveFloat,
+    document_class_CONFIG,
+)
 from pyomo.common.deprecation import relocated_module_attribute
 from pyomo.common.errors import DeveloperError, InfeasibleConstraintException
 from pyomo.common.gc_manager import PauseGC
@@ -72,30 +80,6 @@ relocated_module_attribute('AMPLRepn', 'pyomo.repn.ampl.AMPLRepn', version='6.8.
 inf = float('inf')
 minus_inf = -inf
 allowable_binary_var_bounds = {(0, 0), (0, 1), (1, 1)}
-
-# Relative tolerance below which a linear coefficient produced by adding
-# terms during linear presolve is considered to have cancelled to zero
-# (~50 ulps; observed round-off residuals are 1-2 ulps)
-CANCELLATION_RTOL = 1e-14
-
-
-def _cancels(new_coef, old_coef):
-    return abs(new_coef) <= CANCELLATION_RTOL * abs(old_coef)
-
-
-# When linear presolve eliminates y := a*x + b and both variables have
-# initial values, the initial value of x is the average of x and the
-# value implied by y only if the two agree in sign and are within this
-# ratio of each other; otherwise x keeps its own value.
-PRESOLVE_INIT_AVERAGE_RATIO = 10
-
-
-def _comparable(v1, v2):
-    if v1 * v2 <= 0:
-        return v1 == v2
-    v1, v2 = abs(v1), abs(v2)
-    return max(v1, v2) <= PRESOLVE_INIT_AVERAGE_RATIO * min(v1, v2)
-
 
 ScalingFactors = namedtuple(
     'ScalingFactors', ['variables', 'constraints', 'objectives']
@@ -299,6 +283,41 @@ class NLWriter:
             doc="""
         If True, we will perform a basic linear presolve by performing
         variable elimination (without fill-in).""",
+        ),
+    )
+    CONFIG.declare(
+        'presolve_cancellation_rtol',
+        ConfigValue(
+            default=2 * sys.float_info.epsilon,
+            domain=NonNegativeFloat,
+            description='Relative tolerance for coefficient cancellation in '
+            'linear presolve',
+            doc="""
+        When linear presolve adds a substituted term to a coefficient
+        already in an expression, the result is treated as exactly zero
+        if its magnitude is at most this fraction of the original
+        coefficient.  This removes round-off residuals (e.g.,
+        ``-0.3 + 3*0.1 = 5.6e-17``) that would otherwise be used as real
+        coefficients in later eliminations and bound tightening.  The
+        default is two machine epsilons; 0 only drops exact zeros.""",
+        ),
+    )
+    CONFIG.declare(
+        'presolve_init_average_ratio',
+        ConfigValue(
+            default=10,
+            domain=PositiveFloat,
+            description='Maximum ratio between initial values that linear '
+            'presolve averages',
+            doc="""
+        When linear presolve eliminates ``y := a*x + b`` and both
+        variables have initial values, the initial value of ``x`` is the
+        average of ``x`` and the value implied by ``y``, ``(y - b)/a``,
+        only if the two have the same sign and the larger is at most
+        this many times the smaller.  Otherwise ``x`` keeps its own
+        value.  ``inf`` always averages, regardless of sign (the
+        behavior before this option); 1 keeps ``x`` unless the two
+        values are equal.""",
         ),
     )
 
@@ -546,6 +565,9 @@ class _NLWriter_impl:
         self.next_V_line_id = 0
         self.pause_gc = None
         self.template = self.visitor.Result.template
+        # cached: these are queried inside the linear presolve loop
+        self.presolve_cancellation_rtol = config.presolve_cancellation_rtol
+        self.presolve_init_average_ratio = config.presolve_init_average_ratio
 
     def __enter__(self):
         self.pause_gc = PauseGC()
@@ -1861,7 +1883,7 @@ class _NLWriter_impl:
                     if x_init is None:
                         # X does not; just use the one calculated from Y
                         x_init = x_implied
-                    elif _comparable(x_init, x_implied):
+                    elif self._comparable(x_init, x_implied):
                         # X does too, and the two values agree in sign
                         # and order of magnitude: use their average
                         x_init = (x_init + x_implied) / 2.0
@@ -1901,7 +1923,7 @@ class _NLWriter_impl:
                     # Treat cancellation to within round-off as exact
                     # (a residual like 1e-16*x is not a real coefficient
                     # and would corrupt later eliminations / bounds)
-                    if _cancels(expr_info.linear[x], old_coef):
+                    if self._cancels(expr_info.linear[x], old_coef):
                         nnz -= 1
                         coef = expr_info.linear.pop(x)
                 elif a:
@@ -1933,7 +1955,7 @@ class _NLWriter_impl:
                 if x in expr_info.linear:
                     old_coef = expr_info.linear[x]
                     expr_info.linear[x] += c * a
-                    if _cancels(expr_info.linear[x], old_coef):
+                    if self._cancels(expr_info.linear[x], old_coef):
                         del expr_info.linear[x]
                         if not expr_info.linear:
                             nl_map[resubst] = template.const % expr_info.const
@@ -1975,6 +1997,22 @@ class _NLWriter_impl:
                 self.subexpression_cache[_id] = (expr, info, [None, None, True])
 
         return eliminated_cons, eliminated_vars
+
+    def _cancels(self, new_coef, old_coef):
+        # True if new_coef (old_coef plus a substituted term) is
+        # round-off and should be treated as exactly zero
+        return abs(new_coef) <= self.presolve_cancellation_rtol * abs(old_coef)
+
+    def _comparable(self, v1, v2):
+        # True if two initial values agree in sign and are within
+        # presolve_init_average_ratio of each other (so averaging them
+        # is reasonable).  An infinite ratio always averages.
+        if self.presolve_init_average_ratio == inf:
+            return True
+        if v1 * v2 <= 0:
+            return v1 == v2
+        v1, v2 = abs(v1), abs(v2)
+        return max(v1, v2) <= self.presolve_init_average_ratio * min(v1, v2)
 
     def _record_named_expression_usage(self, named_exprs, src, comp_type):
         self.used_named_expressions.update(named_exprs)
