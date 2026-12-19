@@ -312,7 +312,6 @@ class TestConstructSeparationProblem(unittest.TestCase):
             uncertainty_set=DiscreteScenarioSet([(0, 0), (1, 0)]),
         )
         separation_model = construct_separation_problem(model_data)
-
         # first-stage vars fixed
         self.assertTrue(separation_model.user_model.x1.fixed)
         self.assertTrue(separation_model.user_model.x2.fixed)
@@ -326,8 +325,29 @@ class TestConstructSeparationProblem(unittest.TestCase):
         self.assertTrue(separation_model.uncertainty.uncertain_param_var_list[0].fixed)
         self.assertTrue(separation_model.uncertainty.uncertain_param_var_list[1].fixed)
         # inequality constraints deactivated
+        self.assertFalse(
+            separation_model.second_stage.inequality_cons["epigraph_con"].active
+        )
+        self.assertFalse(
+            separation_model.second_stage.inequality_cons[
+                "ineq_con_con_upper_bound_con"
+            ].active
+        )
+        self.assertFalse(
+            separation_model.second_stage.inequality_cons[
+                "var_x3_certain_lower_bound_con"
+            ].active
+        )
+        self.assertFalse(
+            separation_model.second_stage.inequality_cons[
+                "var_x3_certain_upper_bound_con"
+            ].active
+        )
         # objectives deactivated
-        self.assertTrue(separation_model.uncertainty.uncertain_param_var_list[0].fixed)
+        self.assertFalse(separation_model.separation_obj_0.active)
+        self.assertFalse(separation_model.separation_obj_1.active)
+        self.assertFalse(separation_model.separation_obj_2.active)
+        self.assertFalse(separation_model.separation_obj_3.active)
         # dr equations deactivated
         self.assertFalse(separation_model.second_stage.decision_rule_eqns[0].active)
         # state equations activated
