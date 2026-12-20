@@ -46,45 +46,36 @@ def _extract_version(output):
     """
     Extract the CBC version from the output of `cbc -stop`.
 
-    Lines starting with "version" or "CBC" are treated as header lines. If a
-    header line contains a development keyword ("trunk" or "devel", case
-    insensitive), a tuple of infinities is returned; since most version
-    checks compare against a release version, a development build should
-    always be treated as newer than any release. Otherwise, the header lines
-    are checked for major.minor.patch substrings. If one is found, this yields
-    the three-tuple return value. If more than one is found, a ValueError is
-    raised. If no version substring can be identified, a warning is logged and
-    (0, 0, 0) is returned.
+    If `devel`/`Devel` is found in the expected place, a tuple of infinities
+    is returned. Since most version checks compare against a release version,
+    a development build should always be treated as newer than any release.
+    Otherwise, the line is checked for a major.minor.patch-style version 
+    number as substring. If one is found, the function returns a three-tuple
+    with the version numbers. Otherwise, a ValueError is raised.
+    `pyomo.contrib.appsi.solvers.tests.test_cbc_persistent` contains the
+    expected returns of `cbc -stop` for legacy and current versions of `cbc`.
     """
-    header_lines = [
-        line
-        for line in output.splitlines()
-        if re.match(r'version|cbc', line, re.IGNORECASE)
-    ]
-    best_version_fit = (0, 0, 0)
-    for line in header_lines:
-        if re.search(r'trunk|devel', line, re.IGNORECASE):
-            best_version_fit = (float('inf'),) * 3
-            logger.warning(
-                "Version check found `trunk` or `devel` for CBC. "
-                "Assuming development build newer than any release."
-            )
-            return best_version_fit
-        else:
-            m = re.search(r'(\d+)\.(\d+)\.(\d+)', line)
-            if m is not None:
-                if best_version_fit != (0, 0, 0):
-                    raise ValueError(
-                        f"More than one version number found for CBC: "
-                        f"`{best_version_fit}` and "
-                        f"`{tuple(int(i) for i in m.groups())}`."
-                    )
-                else:
-                    best_version_fit = tuple(int(i) for i in m.groups())
-                    logger.debug(f"Identified CBC version: {best_version_fit}")
-    if best_version_fit == (0, 0, 0):
-        logger.warning("Could not identify the CBC version from `cbc -stop` output.")
-    return best_version_fit
+    lines = output.splitlines()
+    if lines[0].startswith("CBC"):
+        # cbc builds post 3879f505 (2026-04-06)
+        words = lines[0].split()
+        if words[1] == "devel": # new format is lowercase
+            return (float('inf'),) * 3
+        m = re.search(r'(\d+)\.(\d+)\.(\d+)', words[1])
+        if m is not None:
+            return tuple(int(i) for i in m.groups())
+    elif lines[1].startswith("Version:"):
+        # cbc builds pre 3879f505 (2026-04-06)
+        words = lines[1].split()
+        if words[1] == "Devel": #old format is capitalized
+            return (float('inf'),) * 3
+        m = re.search(r'(\d+)\.(\d+)\.(\d+)', words[1])
+        if m is not None:
+            return tuple(int(i) for i in m.groups())
+    raise ValueError(
+        f"Unable to read version of `cbc` from `cbc -stop` "
+        f"output:\n{output}"
+    )
 
 
 class CbcConfig(SolverConfig):
