@@ -31,6 +31,7 @@ from pyomo.core.base.param import ParamData
 from pyomo.core.base.objective import ObjectiveData
 from pyomo.common.timing import HierarchicalTimer
 from pyomo.common.tee import TeeStream
+import re
 import sys
 from typing import Dict
 from pyomo.common.config import ConfigValue, NonNegativeInt
@@ -39,6 +40,49 @@ from pyomo.contrib.appsi.cmodel import cmodel_available
 from pyomo.core.staleflag import StaleFlagManager
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_version(output):
+    """
+    Extract the CBC version from the output of `cbc -stop`.
+
+    CBC changed output format of `cbc -stop` for 2.10.14 (commit 3879f505, 2026-04-06).
+    `pyomo.contrib.appsi.solvers.tests.test_cbc_persistent` contains the expected
+    outputs of `cbc -stop` for legacy (pre 3879f505) and current (post 3879f505)
+    versions of `cbc`.
+
+    Development builds show `devel` or `Devel` (legacy) instead of a version number.
+    Since most version checks compare against a release version, a development build
+    should always be treated as newer than any release.
+
+    Release versions return a three-tuple of format (major, minor, patch). Development
+    builds return a three-tuple of infinities. If neither `devel` (`Devel`) nor a
+    release version can be identified, a ValueError is raised. Suffixed versions
+    also raise ValueError.
+    """
+    lines = output.splitlines()
+    if len(lines) > 1:
+        if lines[0].startswith("CBC"):
+            # cbc builds post 3879f505 (2026-04-06)
+            words = lines[0].split()
+            if len(words) >= 2:
+                if words[1] == "devel":  # new format is lowercase
+                    return (float('inf'),) * 3
+                m = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', words[1])
+                if m is not None:
+                    return tuple(int(i) for i in m.groups())
+        elif lines[1].startswith("Version:"):
+            # cbc legacy builds pre 3879f505 (2026-04-06)
+            words = lines[1].split()
+            if len(words) >= 2:
+                if words[1] == "Devel":  # old format is capitalized
+                    return (float('inf'),) * 3
+                m = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)', words[1])
+                if m is not None:
+                    return tuple(int(i) for i in m.groups())
+    raise ValueError(
+        f"Unable to read version of `cbc` from `cbc -stop` " f"output:\n{output}"
+    )
 
 
 class CbcConfig(SolverConfig):
@@ -97,11 +141,7 @@ class Cbc(PersistentSolver):
             stderr=subprocess.STDOUT,
             universal_newlines=True,
         )
-        version = results.stdout.splitlines()[1]
-        version = version.split(':')[1]
-        version = version.strip()
-        version = tuple(int(i) for i in version.split('.'))
-        return version
+        return _extract_version(results.stdout)
 
     def lp_filename(self):
         if self._filename is None:
