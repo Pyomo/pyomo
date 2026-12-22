@@ -8,6 +8,7 @@ Pyomo Philosophy
    component_design
    expressions/index
    transformations
+   ../../principles
 
 
 

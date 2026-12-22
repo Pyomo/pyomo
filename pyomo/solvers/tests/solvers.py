@@ -25,7 +25,7 @@ _test_solver_cases = {}
 
 # ----------------------------------------------------------------
 
-licensed_solvers_with_demo_mode = {'baron'}
+licensed_solvers_with_demo_mode = {'baron', 'gams'}
 
 
 #

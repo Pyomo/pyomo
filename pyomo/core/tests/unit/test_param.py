@@ -1368,6 +1368,36 @@ class MiscParamTests(unittest.TestCase):
         m.p.set_default({1: 2, 3: 4})
         self.assertIsInstance(m.p.default(), InitializerBase)
 
+    def test_default_passed_block(self):
+        # This tests some bugs reported in #4163
+        m = ConcreteModel()
+
+        recorder = []
+
+        def default_rule(m):
+            recorder.append(m)
+            return len(recorder)
+
+        m.p = Param([1, 2], default=default_rule)
+        # Constructing a param with a constant rule should call the rule
+        self.assertEqual(len(recorder), 1)
+        self.assertIs(recorder[-1], m)
+        # Requesting the default should, too
+        self.assertEqual(m.p.default(), 2)
+        self.assertEqual(len(recorder), 2)
+        self.assertIs(recorder[-1], m)
+        # as does pprint
+        buf = StringIO()
+        m.p.pprint(ostream=buf)
+        self.assertEqual(
+            """
+p : Size=2, Index={1, 2}, Domain=Any, Default=3, Mutable=False
+    Key : Value""".strip(),
+            buf.getvalue().strip(),
+        )
+        self.assertEqual(len(recorder), 3)
+        self.assertIs(recorder[-1], m)
+
     def test_invalid_data(self):
         # Verify that we can initialize a parameter with an empty set.
         model = AbstractModel()
