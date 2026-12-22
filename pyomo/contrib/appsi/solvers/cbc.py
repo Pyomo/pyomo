@@ -46,14 +46,19 @@ def _extract_version(output):
     """
     Extract the CBC version from the output of `cbc -stop`.
 
-    If `devel`/`Devel` is found in the expected place, a tuple of infinities
-    is returned. Since most version checks compare against a release version,
-    a development build should always be treated as newer than any release.
-    Otherwise, the line is checked for a major.minor.patch-style version
-    number as substring. If one is found, the function returns a three-tuple
-    with the version numbers. Otherwise, a ValueError is raised.
-    `pyomo.contrib.appsi.solvers.tests.test_cbc_persistent` contains the
-    expected returns of `cbc -stop` for legacy and current versions of `cbc`.
+    CBC changed output format of `cbc -stop` for 2.10.14 (commit 3879f505, 2026-04-06).
+    `pyomo.contrib.appsi.solvers.tests.test_cbc_persistent` contains the expected
+    outputs of `cbc -stop` for legacy (pre 3879f505) and current (post 3879f505)
+    versions of `cbc`.
+
+    Development builds show `devel` or `Devel` (legacy) instead of a version number.
+    Since most version checks compare against a release version, a development build
+    should always be treated as newer than any release.
+
+    Release versions return a three-tuple of format (major, minor, patch). Development
+    builds return a three-tuple of infinities. If neither `devel` (`Devel`) nor a
+    release version can be identified, a ValueError is raised. Suffixed versions
+    also raise ValueError.
     """
     lines = output.splitlines()
     if len(lines) > 1:
@@ -63,21 +68,22 @@ def _extract_version(output):
             if len(words) >= 2:
                 if words[1] == "devel":  # new format is lowercase
                     return (float('inf'),) * 3
-                m = re.search(r'(\d+)\.(\d+)\.(\d+)', words[1])
+                m = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', words[1])
                 if m is not None:
                     return tuple(int(i) for i in m.groups())
         elif lines[1].startswith("Version:"):
-            # cbc builds pre 3879f505 (2026-04-06)
+            # cbc legacy builds pre 3879f505 (2026-04-06)
             words = lines[1].split()
             if len(words) >= 2:
                 if words[1] == "Devel":  # old format is capitalized
                     return (float('inf'),) * 3
-                m = re.search(r'(\d+)\.(\d+)\.(\d+)', words[1])
+                m = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)', words[1])
                 if m is not None:
                     return tuple(int(i) for i in m.groups())
     raise ValueError(
         f"Unable to read version of `cbc` from `cbc -stop` " f"output:\n{output}"
     )
+
 
 class CbcConfig(SolverConfig):
     def __init__(

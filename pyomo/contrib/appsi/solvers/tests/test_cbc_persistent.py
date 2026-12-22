@@ -69,7 +69,28 @@ class TestExtractVersion(unittest.TestCase):
     def test_warning_from_single_word_on_multiline_output(self):
         with self.assertRaises(ValueError):
             _extract_version("CBC\nfoobar")
-            
+
     def test_warning_from_single_word_on_multiline_legacy_output(self):
         with self.assertRaises(ValueError):
             _extract_version("foobar\nVersion:")
+
+    def test_warning_from_version_with_suffix(self):
+        s = (
+            "CBC v2.10.14rc1  — COIN-OR Branch and Cut\n"
+            "  args: -stop\n"
+            "  default strategy 1\n"
+            "Total time (CPU seconds):       0.003293\n"
+            "Total time (Wallclock seconds): 0.000403166\n"
+        )
+        with self.assertRaises(ValueError):
+            _extract_version(s)
+
+    def test_warning_from_version_with_suffix_legacy_output(self):
+        s = (
+            "Welcome to the CBC MILP Solver\n"
+            "Version: 2.10.13rc1\n"
+            "Build Date: Feb 10 2024\n"
+            "Total time (CPU seconds):       0.003293\n"
+        )
+        with self.assertRaises(ValueError):
+            _extract_version(s)
