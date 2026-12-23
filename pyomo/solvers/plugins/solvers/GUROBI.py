@@ -543,13 +543,15 @@ class GUROBISHELL(ILMLicensedSystemCallSolver):
                         elif tokens[1] == 'maximize':
                             results.problem.sense = maximize
                     else:
+                        val = tokens[1]
                         try:
-                            val = float(tokens[1])
-                            ival = int(val)
-                            if val == ival:
+                            val = float(val)
+                            if (ival := int(val)) == val:
                                 val = ival
-                        except ValueError:
-                            val = tokens[1]
+                        except (ValueError, OverflowError):
+                            # Not a number, or an infinite bound (which
+                            # stays a float)
+                            pass
                         setattr(results.problem, tokens[0], val)
                 elif section == 3:
                     if tokens[0] == 'status':

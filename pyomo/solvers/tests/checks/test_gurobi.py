@@ -11,6 +11,8 @@ import io
 import pyomo.common.unittest as unittest
 from unittest.mock import patch, MagicMock
 
+import pyomo.environ as pyo
+
 try:
     from pyomo.solvers.plugins.solvers.GUROBI_RUN import gurobi_run, write_result
     from gurobipy import GRB
@@ -48,6 +50,19 @@ class GurobiTest(unittest.TestCase):
         model.getAttr = getAttr
         result = gurobi_run(None, None, None, {}, [])
         self.assertIn("WorkLimit", result['solver']['message'])
+
+    def test_infeasible_shell(self):
+        # Gurobi reports an infinite objective bound for this model, which
+        # the solution file parser must accept (see #4153)
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var(bounds=(0, 1))
+        m.c = pyo.Constraint(expr=m.x >= 2)
+        m.o = pyo.Objective(expr=m.x)
+
+        results = pyo.SolverFactory('_gurobi_shell').solve(m, load_solutions=False)
+        self.assertEqual(
+            results.solver.termination_condition, pyo.TerminationCondition.infeasible
+        )
 
 
 if __name__ == '__main__':
