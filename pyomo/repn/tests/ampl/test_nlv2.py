@@ -1225,6 +1225,70 @@ G0 4    #OBJ
             )
         )
 
+    def test_sos_orphaned_variable_writes(self):
+        # Regression test for issue #3719: a variable that appears only
+        # in an SOS constraint (never in the objective or any other
+        # constraint) must still be written, including its bounds.
+        # lam[0:3] are Binary, lam[3] is Integer with bounds (0, 5),
+        # lam[4:6] are continuous, so one test covers all three domains.
+        m = pyo.ConcreteModel()
+        m.lam = pyo.Var(range(6), domain=pyo.Binary)
+        m.lam[3].domain = pyo.Integers
+        m.lam[3].setlb(0)
+        m.lam[3].setub(5)
+        m.lam[4].domain = pyo.Reals
+        m.lam[5].domain = pyo.Reals
+        m.const_sos = pyo.SOSConstraint(sos=1, var=m.lam, weights=list(range(6)))
+        OUT = io.StringIO()
+        with LoggingIntercept() as LOG:
+            nl_writer.NLWriter().write(m, OUT)
+        self.assertEqual(LOG.getvalue(), "")
+        self.assertEqual(
+            *nl_diff(
+                """g3 1 1 0	# problem unknown
+ 6 0 0 0 0 	# vars, constraints, objectives, ranges, eqns
+ 0 0 0 0 0 0	# nonlinear constrs, objs; ccons: lin, nonlin, nd, nzlb
+ 0 0	# network constraints: nonlinear, linear
+ 0 0 0 	# nonlinear vars in constraints, objectives, both
+ 0 0 0 1	# linear network variables; functions; arith, flags
+ 3 1 0 0 0 	# discrete variables: binary, integer, nonlinear (b,c,o)
+ 0 0 	# nonzeros in Jacobian, obj. gradient
+ 0 0	# max name lengths: constraints, variables
+ 0 0 0 0 0	# common exprs: b,c,o,c1,o1
+S0 6 sosno
+0 1
+1 1
+2 1
+3 1
+4 1
+5 1
+S0 6 ref
+0 4
+1 5
+2 0
+3 1
+4 2
+5 3
+x0
+r
+b
+3
+3
+0 0 1
+0 0 1
+0 0 1
+0 0 5
+k5
+0
+0
+0
+0
+0
+""",
+                OUT.getvalue(),
+            )
+        )
+
     @unittest.skipUnless(numpy_available, "test requires numpy")
     def test_nonfloat_constants(self):
         import pyomo.environ as pyo
