@@ -1885,9 +1885,7 @@ G0 1	#obj
                 m.obj = Objective(expr=m.x**2)
 
                 with self.assertRaises(nl_writer.InfeasibleConstraintException):
-                    nl_writer.NLWriter().write(
-                        m, io.StringIO(), linear_presolve=True
-                    )
+                    nl_writer.NLWriter().write(m, io.StringIO(), linear_presolve=True)
 
     def test_presolve_keeps_row_after_coefficient_cancellation(self):
         # Regression test for #4168: a stale variable-to-row entry must not
