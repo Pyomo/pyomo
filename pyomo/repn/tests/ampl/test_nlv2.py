@@ -1870,9 +1870,7 @@ G0 1	#obj
         m.c2 = Constraint(expr=m.x == 50)
         m.obj = Objective(expr=m.x**2)
 
-        nlinfo = nl_writer.NLWriter().write(
-            m, io.StringIO(), linear_presolve=True
-        )
+        nlinfo = nl_writer.NLWriter().write(m, io.StringIO(), linear_presolve=True)
 
         self.assertNotIn(m.x, nlinfo.variables)
         self.assertIn((m.x, 50), nlinfo.eliminated_vars)
@@ -1902,14 +1900,10 @@ G0 1	#obj
         m.shutdown = Constraint(expr=m.x + m.y == 0)
         m.obj = Objective(expr=(m.z - 2) ** 2)
 
-        nlinfo = nl_writer.NLWriter().write(
-            m, io.StringIO(), linear_presolve=True
-        )
+        nlinfo = nl_writer.NLWriter().write(m, io.StringIO(), linear_presolve=True)
 
         self.assertNotIn(m.z, nlinfo.variables)
-        eliminated_z = [
-            expr for var, expr in nlinfo.eliminated_vars if var is m.z
-        ]
+        eliminated_z = [expr for var, expr in nlinfo.eliminated_vars if var is m.z]
         self.assertEqual(len(eliminated_z), 1)
         self.assertEqual(pyo.value(eliminated_z[0]), 0)
 
