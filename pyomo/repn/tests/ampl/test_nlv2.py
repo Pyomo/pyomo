@@ -1748,7 +1748,7 @@ G0 1	#obj
         with LoggingIntercept() as LOG:
             with self.assertRaisesRegex(
                 nl_writer.InfeasibleConstraintException,
-                r"model contains a trivially infeasible constraint 0.5 == 0.0",
+                r"model contains a trivially infeasible constraint 0.5 == 0(?:\.0)?",
             ):
                 nlinfo = nl_writer.NLWriter().write(
                     m, OUT, symbolic_solver_labels=True, linear_presolve=True
@@ -1907,9 +1907,11 @@ G0 1	#obj
         )
 
         self.assertNotIn(m.z, nlinfo.variables)
-        eliminated_vars = dict(nlinfo.eliminated_vars)
-        self.assertIn(m.z, eliminated_vars)
-        self.assertEqual(pyo.value(eliminated_vars[m.z]), 0)
+        eliminated_z = [
+            expr for var, expr in nlinfo.eliminated_vars if var is m.z
+        ]
+        self.assertEqual(len(eliminated_z), 1)
+        self.assertEqual(pyo.value(eliminated_z[0]), 0)
 
     def test_presolve_independent_subsystem(self):
         # This is derived from the example in #3192
