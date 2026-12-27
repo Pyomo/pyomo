@@ -1861,15 +1861,21 @@ class _NLWriter_impl:
                 # appropriately (that expr_info is persisting in the
                 # eliminated_vars dict - and we will use that to
                 # update other linear expressions later.)
+                # Some constraints may still be registered against a
+                # variable that was removed from their linear expression by
+                # an earlier substitution.  Do not update those constraints
+                # a second time.
+                if _id not in expr_info.linear:
+                    continue
                 old_nnz = len(expr_info.linear)
-                c = expr_info.linear.pop(_id, 0)
+                c = expr_info.linear.pop(_id)
                 nnz = old_nnz - 1
                 expr_info.const += c * b
                 if x in expr_info.linear:
                     expr_info.linear[x] += c * a
                     if expr_info.linear[x] == 0:
                         nnz -= 1
-                        coef = expr_info.linear.pop(x)
+                        expr_info.linear.pop(x)
                 elif a:
                     expr_info.linear[x] = c * a
                     # replacing _id with x... NNZ is not changing,
@@ -1880,11 +1886,12 @@ class _NLWriter_impl:
                 _old = lcon_by_linear_nnz[old_nnz]
                 if con_id in _old:
                     if not nnz:
-                        if abs(expr_info.const) > TOL:
+                        _, lb = _old[con_id]
+                        if abs(expr_info.const - lb) > TOL:
                             # constraint is trivially infeasible
                             raise InfeasibleConstraintException(
                                 "model contains a trivially infeasible constraint "
-                                f"{expr_info.const} == {coef}*{var_map[x]}"
+                                f"{expr_info.const} == {lb}"
                             )
                         # constraint is trivially feasible
                         eliminated_cons.add(con_id)

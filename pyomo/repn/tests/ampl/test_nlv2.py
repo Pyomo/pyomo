@@ -1748,7 +1748,7 @@ G0 1	#obj
         with LoggingIntercept() as LOG:
             with self.assertRaisesRegex(
                 nl_writer.InfeasibleConstraintException,
-                r"model contains a trivially infeasible constraint 0.5 == 0.0\*y",
+                r"model contains a trivially infeasible constraint 0.5 == 0.0",
             ):
                 nlinfo = nl_writer.NLWriter().write(
                     m, OUT, symbolic_solver_labels=True, linear_presolve=True
@@ -1862,6 +1862,54 @@ G0 1	#obj
                 OUT.getvalue(),
             )
         )
+
+    def test_presolve_duplicate_equalities_with_nonzero_rhs(self):
+        m = ConcreteModel()
+        m.x = Var()
+        m.c1 = Constraint(expr=m.x == 50)
+        m.c2 = Constraint(expr=m.x == 50)
+        m.obj = Objective(expr=m.x**2)
+
+        nlinfo = nl_writer.NLWriter().write(
+            m, io.StringIO(), linear_presolve=True
+        )
+
+        self.assertNotIn(m.x, nlinfo.variables)
+        self.assertIn((m.x, 50), nlinfo.eliminated_vars)
+
+    def test_presolve_conflicting_equalities_with_nonzero_rhs(self):
+        for rhs1, rhs2 in ((50, 0), (0, 50)):
+            with self.subTest(rhs1=rhs1, rhs2=rhs2):
+                m = ConcreteModel()
+                m.x = Var()
+                m.c1 = Constraint(expr=m.x == rhs1)
+                m.c2 = Constraint(expr=m.x == rhs2)
+                m.obj = Objective(expr=m.x**2)
+
+                with self.assertRaises(nl_writer.InfeasibleConstraintException):
+                    nl_writer.NLWriter().write(
+                        m, io.StringIO(), linear_presolve=True
+                    )
+
+    def test_presolve_keeps_row_after_coefficient_cancellation(self):
+        # Regression test for #4168: a stale variable-to-row entry must not
+        # remove a constraint after its variable coefficient was cancelled.
+        m = ConcreteModel()
+        m.x = Var(domain=pyo.NonNegativeReals)
+        m.y = Var(domain=pyo.NonNegativeReals)
+        m.z = Var(initialize=1)
+        m.balance = Constraint(expr=m.x + m.y + m.z == 0)
+        m.shutdown = Constraint(expr=m.x + m.y == 0)
+        m.obj = Objective(expr=(m.z - 2) ** 2)
+
+        nlinfo = nl_writer.NLWriter().write(
+            m, io.StringIO(), linear_presolve=True
+        )
+
+        self.assertNotIn(m.z, nlinfo.variables)
+        eliminated_vars = dict(nlinfo.eliminated_vars)
+        self.assertIn(m.z, eliminated_vars)
+        self.assertEqual(pyo.value(eliminated_vars[m.z]), 0)
 
     def test_presolve_independent_subsystem(self):
         # This is derived from the example in #3192
