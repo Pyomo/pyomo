@@ -298,6 +298,28 @@ class TestLegacySolverWrapper(unittest.TestCase):
         self.assertEqual(solver.options, {'max_iter': 6})
         self.assertEqual(solver.config.solver_options, {'max_iter': 6})
 
+    def test_solve_restores_config(self):
+        class _Solver(base.SolverBase):
+            def solve(self, model):
+                self.seen = (self.config.solver_options.value(), self.config.time_limit)
+                raise RuntimeError("solver failed")
+
+        class Wrapped(base.LegacySolverWrapper, _Solver):
+            pass
+
+        solver = Wrapped(options={'max_iter': 6})
+        for kwds, expected in (
+            ({'options': {'foo': 1}, 'timelimit': 5}, ({'max_iter': 6, 'foo': 1}, 5)),
+            ({'options': {'max_iter': 4}}, ({'max_iter': 4}, None)),
+            ({}, ({'max_iter': 6}, None)),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "solver failed"):
+                solver.solve(None, **kwds)
+            self.assertEqual(solver.seen, expected)
+            self.assertEqual(solver.options, {'max_iter': 6})
+            self.assertIs(solver.options, solver.config.solver_options)
+            self.assertIsNone(solver.config.time_limit)
+
     def test_map_results(self):
         # Unclear how to test this
         pass

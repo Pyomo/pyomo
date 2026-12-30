@@ -615,7 +615,8 @@ class LegacySolverWrapper:
             Legacy results object
 
         """
-        original_config = self.config
+        # Options passed to solve() only apply to this call
+        original_config = self.config(preserve_implicit=True)
 
         map_args = (
             'tee',
@@ -635,18 +636,20 @@ class LegacySolverWrapper:
         )
         loc = locals()
         filtered_args = {k: loc[k] for k in map_args if loc.get(k, None) is not None}
-        self._map_config(**filtered_args)
+        try:
+            self._map_config(**filtered_args)
 
-        results: Results = super().solve(model)
-        legacy_results, legacy_soln = self._map_results(model, results)
-        legacy_results = self._solution_handler(
-            load_solutions, model, results, legacy_results, legacy_soln
-        )
+            results: Results = super().solve(model)
+            legacy_results, legacy_soln = self._map_results(model, results)
+            legacy_results = self._solution_handler(
+                load_solutions, model, results, legacy_results, legacy_soln
+            )
 
-        if self.config.report_timing:
-            print(results.timing_info.timer)
-
-        self.config = original_config
+            if self.config.report_timing:
+                print(results.timing_info.timer)
+        finally:
+            self.config.reset()
+            self.config = original_config
 
         return legacy_results
 
